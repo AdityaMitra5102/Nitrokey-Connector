@@ -28,6 +28,7 @@ database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
 
+
 fidoFields = ["FidoRequest", "FidoResponse"]
 
 credential = DefaultAzureCredential()
