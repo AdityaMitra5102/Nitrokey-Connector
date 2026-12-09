@@ -21,7 +21,7 @@ database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
 APPLICATION_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e" # MS Graph CLI Tools ID https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/governance/verify-first-party-apps-sign-in
-
+COSMOS_DATA_CONTRIBUTOR = "00000000-0000-0000-0000-000000000002" # Hardcoded from https://learn.microsoft.com/en-us/azure/cosmos-db/reference-data-plane-security 
 
 GRAPH = "https://graph.microsoft.com/beta"
 
@@ -133,24 +133,25 @@ plan_name = "nk-connector-app-plan"
 plan = app_mgmt_client.app_service_plans.begin_create_or_update(
     RESOURCE_GROUP_NAME, plan_name,
     AppServicePlan(location = LOCATION, reserved = True, sku=SkuDescription(name="B1", tier="Basic"))
-)
+).result()
 
 app = app_mgmt_client.web_apps.begin_create_or_update(
     RESOURCE_GROUP_NAME, app_name,
     Site(
         location = LOCATION,
-        kind = "functionapp.linux",
+        kind = "functionapp,linux",
         reserved = True,
         server_farm_id = plan.id,
         https_only = True,
         identity = ManagedServiceIdentity(type="SystemAssigned"),
         site_config=SiteConfig(
-            linux_fw_version = "Python|3.11",
+            linux_fx_version = "Python|3.11",
             always_on = True,
             app_settings = [
-                NameValuePair(name="FUNCTIONS_EXTENSION)VERSION", value="-4"),
+                NameValuePair(name="FUNCTIONS_EXTENSION_VERSION", value="~4"),
                 NameValuePair(name="FUNCTIONS_WORKER_RUNTIME", value="python"),
                 NameValuePair(name="SCM_DO_BUILD_DURING_DEPLOYMENT", value="true"),
+                NameValuePair(name="AzureWebJobsSecretStorageType", value="files"),
                 NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                 NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint)
             ],
@@ -166,7 +167,7 @@ print(f"App created id: {principal_id}")
 
 # Step 9: Graph API Permissions
 
-'''
+
 # Step 10: Enable passkeys
 print("Login again with permissions for Entra")
 entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
@@ -199,4 +200,3 @@ else:
 r = requests.patch(GRAPH+FIDO2_PATH, headers = h, json=body)
 r.raise_for_status()
 print("Passkey enabled")
-'''
