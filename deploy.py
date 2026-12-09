@@ -1,23 +1,33 @@
-import uuid
 from pick import pick
 from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.resource.resources import ResourceManagementClient
 from azure.mgmt.subscription import SubscriptionClient
 from azure.mgmt.cosmosdb import CosmosDBManagementClient
-from azure.mgmt.cosmosdb.models import Capability, ConsistencyPolicy, ContainerPartitionKey, DatabaseAccountCreateUpdateParameters, DefaultConsistencyLevel, Location
-from azure.cosmos import CosmosClient, PartitionKey
+from azure.mgmt.cosmosdb.models import CreateUpdateOptions, SqlContainerCreateUpdateParameters, SqlContainerResource, SqlDatabaseCreateUpdateParameters, SqlDatabaseResource, Capability, ConsistencyPolicy, ContainerPartitionKey, DatabaseAccountCreateUpdateParameters, DefaultConsistencyLevel, Location
+from azure.mgmt.web import WebSiteManagementClient
+from azure.mgmt.web.models import  AppServicePlan, SkuDescription, Site, SiteConfig, NameValuePair, ManagedServiceIdentity, SiteSourceControl
 import requests
+import hashlib
 
 RESOURCE_GROUP_NAME = "Nitrokey-Connector-RG"
+
+REPO_OWNER = "AdityaMitra5102"
+REPO = "Nitrokey-Connector"
+BRANCH = "main"
+
+APP_URL = f"https://github.com/{REPO_OWNER}/{REPO}/archive/refs/head/{BRANCH}.zip"
 
 database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
+APPLICATION_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e" # MS Graph CLI Tools ID https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/governance/verify-first-party-apps-sign-in
+
 
 GRAPH = "https://graph.microsoft.com/beta"
 
 # Step 1: Login
 credential = InteractiveBrowserCredential()
+
 subscription_client = SubscriptionClient(credential)
 
 sub_list = list(subscription_client.subscriptions.list())
@@ -31,21 +41,28 @@ else:
 subscription_id = sub_list[index].subscription_id
 print(f"Subscription id: {subscription_id}")
 
+suffix = hashlib.sha256(subscription_id.encode()).hexdigest()[:10]
+
+
 locations = list(subscription_client.subscriptions.list_locations(subscription_id))
 options = [location.name for location in locations]
 _, index = pick(options, "Choose location", indicator = "=>", default_index=0)
 LOCATION = locations[index].name
 
+
 # Step 2: Create RG
 resource_client = ResourceManagementClient(credential, subscription_id)
+for ns in ("Microsoft.Web", "Microsoft.DocumentDB"):
+    resource_client.providers.register(ns)
+
 rg_result = resource_client.resource_groups.create_or_update(RESOURCE_GROUP_NAME, { "location": LOCATION })
 print(f"Resource Group created {rg_result.name} at {rg_result.location} region")
 
 # Step 3: Create DB Account
-cosmos_account = f"{str(uuid.uuid4())}-cosmos"
+cosmos_account = f"cosmos-nk-connector-{suffix}"
 cosmos_mgmt_client = CosmosDBManagementClient(credential, subscription_id)
 
-db_params = {
+db_account_params = {
     "location": LOCATION,
     "kind": "GlobalDocumentDB",
     "properties": {
@@ -61,29 +78,100 @@ db_params = {
         "consistencyPolicy": {
             "defaultConsistencyLevel": "Session"
         },
-        "enableFreeTier": False,
+        "enableFreeTier": True,
         "disableLocalAuth": True
     }
 }
-db_account_poller=cosmos_mgmt_client.database_accounts.begin_create_or_update(resource_group_name = RESOURCE_GROUP_NAME, account_name = cosmos_account, create_update_parameters=db_params,)
+db_account_poller=cosmos_mgmt_client.database_accounts.begin_create_or_update(resource_group_name = RESOURCE_GROUP_NAME, account_name = cosmos_account, create_update_parameters=db_account_params,)
 db_account = db_account_poller.result()
-print("Database account created")
 cosmos_endpoint = db_account.document_endpoint
-print(cosmos_endpoint)
+print(f"Database account created: {cosmos_endpoint}")
 
 # Step 4: Create Database
-cosmos_client = CosmosClient(cosmos_endpoint, credential) #TODO: Get RBAC Creds
-database = cosmos_client.create_database_if_not_exists(id=database_name)
-print("Database created")
-# Step 5: Create containers
-database.create_container_if_not_exists(id=orders_container_name, partition_key=PartitionKey(path="/orderId"))
-print("Orders container created")
-database.create_container_if_not_exists(id=credential_container_name, partition_key=PartitionKey(path="/CREDENTIAL"))
-print("Credential container created")
+db_params = SqlDatabaseCreateUpdateParameters(
+    resource = SqlDatabaseResource(id = database_name),
+)
 
-# Step 6: Enable passkeys
+db_poller = cosmos_mgmt_client.sql_resources.begin_create_update_sql_database(
+    resource_group_name = RESOURCE_GROUP_NAME,
+    account_name = cosmos_account,
+    database_name=database_name,
+    create_update_sql_database_parameters = db_params,
+)
+db_result = db_poller.result()
+print(f"Database created {db_result.name}")
+
+
+# Step 5: Create containers
+containers = [orders_container_name, credential_container_name]
+partition_keys = ["/orderId", "/CREDENTIAL"]
+
+for i in range(len(containers)):
+    container_params = SqlContainerCreateUpdateParameters(
+        resource = SqlContainerResource(
+            id = containers[i],
+            partition_key = ContainerPartitionKey(paths=[partition_keys[i]], kind="Hash"),
+        )
+    )
+
+    container_poller = cosmos_mgmt_client.sql_resources.begin_create_update_sql_container(
+        resource_group_name = RESOURCE_GROUP_NAME,
+        account_name = cosmos_account,
+        database_name = database_name,
+        container_name = containers[i],
+        create_update_sql_container_parameters = container_params,
+    )
+
+    container_result = container_poller.result()
+    print(f"Container created {container_result.name}")
+
+# Step 6: Create app
+app_name = f"nitrokey-connector-app-{suffix}"
+app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
+plan_name = "nk-connector-app-plan"
+
+plan = app_mgmt_client.app_service_plans.begin_create_or_update(
+    RESOURCE_GROUP_NAME, plan_name,
+    AppServicePlan(location = LOCATION, reserved = True, sku=SkuDescription(name="B1", tier="Basic"))
+)
+
+app = app_mgmt_client.web_apps.begin_create_or_update(
+    RESOURCE_GROUP_NAME, app_name,
+    Site(
+        location = LOCATION,
+        kind = "functionapp.linux",
+        reserved = True,
+        server_farm_id = plan.id,
+        https_only = True,
+        identity = ManagedServiceIdentity(type="SystemAssigned"),
+        site_config=SiteConfig(
+            linux_fw_version = "Python|3.11",
+            always_on = True,
+            app_settings = [
+                NameValuePair(name="FUNCTIONS_EXTENSION)VERSION", value="-4"),
+                NameValuePair(name="FUNCTIONS_WORKER_RUNTIME", value="python"),
+                NameValuePair(name="SCM_DO_BUILD_DURING_DEPLOYMENT", value="true"),
+                NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
+                NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint)
+            ],
+        ),
+    ),
+).result()
+principal_id = app.identity.principal_id
+print(f"App created id: {principal_id}")
+
+# Step 7: Deploy app
+
+# Step 8: CosmosDB Permissions
+
+# Step 9: Graph API Permissions
+
+'''
+# Step 10: Enable passkeys
+print("Login again with permissions for Entra")
+entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
 FIDO2_PATH = "/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/fido2"
-token = credential.get_token("https://graph.microsoft.com/Policy.ReadWrite.AuthenticationMethod").token
+token = entra_credential.get_token("https://graph.microsoft.com/Policy.ReadWrite.AuthenticationMethod").token
 h = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 r = requests.get(GRAPH + FIDO2_PATH, headers=h)
 r.raise_for_status()
@@ -111,3 +199,4 @@ else:
 r = requests.patch(GRAPH+FIDO2_PATH, headers = h, json=body)
 r.raise_for_status()
 print("Passkey enabled")
+'''
