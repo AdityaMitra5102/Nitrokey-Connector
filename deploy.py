@@ -153,7 +153,8 @@ app = app_mgmt_client.web_apps.begin_create_or_update(
                 NameValuePair(name="SCM_DO_BUILD_DURING_DEPLOYMENT", value="true"),
                 NameValuePair(name="AzureWebJobsSecretStorageType", value="files"),
                 NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
-                NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint)
+                NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
+                NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="true"),
             ],
         ),
     ),
