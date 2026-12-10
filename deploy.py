@@ -3,11 +3,12 @@ from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.resource.resources import ResourceManagementClient
 from azure.mgmt.subscription import SubscriptionClient
 from azure.mgmt.cosmosdb import CosmosDBManagementClient
-from azure.mgmt.cosmosdb.models import CreateUpdateOptions, SqlContainerCreateUpdateParameters, SqlContainerResource, SqlDatabaseCreateUpdateParameters, SqlDatabaseResource, Capability, ConsistencyPolicy, ContainerPartitionKey, DatabaseAccountCreateUpdateParameters, DefaultConsistencyLevel, Location
+from azure.mgmt.cosmosdb.models import CreateUpdateOptions, SqlContainerCreateUpdateParameters, SqlContainerResource, SqlDatabaseCreateUpdateParameters, SqlDatabaseResource, Capability, ConsistencyPolicy, ContainerPartitionKey, DatabaseAccountCreateUpdateParameters, DefaultConsistencyLevel, Location, SqlRoleAssignmentCreateUpdateParameters
 from azure.mgmt.web import WebSiteManagementClient
 from azure.mgmt.web.models import  AppServicePlan, SkuDescription, Site, SiteConfig, NameValuePair, ManagedServiceIdentity, SiteSourceControl
 import requests
 import hashlib
+import uuid
 
 RESOURCE_GROUP_NAME = "Nitrokey-Connector-RG"
 
@@ -126,7 +127,7 @@ for i in range(len(containers)):
     print(f"Container created {container_result.name}")
 
 # Step 6: Create app
-app_name = f"nitrokey-connector-app-{suffix}" #nitrokey-connector-app-bc6e960d0c.azurewebsites.net
+app_name = f"nitrokey-connector-app-{suffix}"
 app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
 plan_name = "nk-connector-app-plan"
 
@@ -161,6 +162,7 @@ app = app_mgmt_client.web_apps.begin_create_or_update(
 ).result()
 principal_id = app.identity.principal_id
 print(f"App created id: {principal_id}")
+print(f"App URL https://{app_name}.azurewebsites.net")
 
 # Step 7: Deploy app
 app_deployment = app_mgmt_client.web_apps.begin_create_or_update_source_control(
@@ -171,6 +173,17 @@ app_deployment_result = app_deployment.result()
 print("App deployed")
 
 # Step 8: CosmosDB Permissions
+scope = f"{db_account.id}/dbs/{database_name}"
+role_id = f"{db_account.id}/sqlRoleDefinitions/{COSMOS_DATA_CONTRIBUTOR}"
+assignment_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{principal_id}{scope}"))
+db_perms_poller=cosmos_mgmt_client.sql_resources.begin_create_update_sql_role_assignment(
+    assignment_id, RESOURCE_GROUP_NAME, cosmos_account,
+    SqlRoleAssignmentCreateUpdateParameters(
+        role_definition_id=role_id, scope=scope, principal_id=principal_id
+    )
+)
+db_perms = db_perms_poller.result()
+print("Granted database permissions")
 
 # Step 9: Graph API Permissions
 

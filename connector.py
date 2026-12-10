@@ -30,9 +30,9 @@ credential_container_name = "NITROKEY_TOKEN"
 
 
 fidoFields = ["FidoRequest", "FidoResponse"]
-
+cosmos_endpt = os.environ.get("COSMOS_ENDPOINT")
 credential = DefaultAzureCredential()
-cosmos_client = CosmosClient(os.environ["COSMOS_ENDPOINT"], credential=credential)
+cosmos_client = CosmosClient(cosmos_endpt, credential=credential)
 
 database = cosmos_client.get_database_client(database_name)
 orders_container = database.get_container_client(orders_container_name)
@@ -307,3 +307,13 @@ def get_single_order():
     if not current_order:
         return jsonify([]), 404
     return jsonify(current_order)
+
+@app.route("/alive")
+def alive():
+    return jsonify({"status": "running"})
+
+@app.route("/loggedin")
+def is_logged_in():
+    token = get_login_token()
+    logged_in = token is not None
+    return jsonify({"loggedIn":logged_in})
