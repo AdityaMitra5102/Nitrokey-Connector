@@ -15,7 +15,7 @@ REPO_OWNER = "AdityaMitra5102"
 REPO = "Nitrokey-Connector"
 BRANCH = "main"
 
-APP_URL = f"https://github.com/{REPO_OWNER}/{REPO}/archive/refs/head/{BRANCH}.zip"
+APP_URL = f"https://github.com/{REPO_OWNER}/{REPO}"
 
 database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
@@ -126,7 +126,7 @@ for i in range(len(containers)):
     print(f"Container created {container_result.name}")
 
 # Step 6: Create app
-app_name = f"nitrokey-connector-app-{suffix}"
+app_name = f"nitrokey-connector-app-{suffix}" #nitrokey-connector-app-bc6e960d0c.azurewebsites.net
 app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
 plan_name = "nk-connector-app-plan"
 
@@ -162,6 +162,12 @@ principal_id = app.identity.principal_id
 print(f"App created id: {principal_id}")
 
 # Step 7: Deploy app
+app_deployment = app_mgmt_client.web_apps.begin_create_or_update_source_control(
+    RESOURCE_GROUP_NAME, app_name, 
+    SiteSourceControl(repo_url = APP_URL, branch=BRANCH, is_manual_integration=True, is_git_hub_action=False),
+)
+app_deployment_result = app_deployment.result()
+print("App deployed")
 
 # Step 8: CosmosDB Permissions
 
