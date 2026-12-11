@@ -286,6 +286,8 @@ def rollback():
     print("Passkeys policy was not reverted")
 
 def main():
+    global credential
+    credential = None
     if "--deploy" in sys.argv and "--rollback" in sys.argv:
         raise ValueError("Cannot deploy and rollback together")
     if "--deploy" not in sys.argv and "--rollback" not in sys.argv:
@@ -296,6 +298,7 @@ def main():
         try:
             deploy_connector()
         except Exception as e:
+            print(f"Deployment failed: {e}")
             _, index = pick(["No", "Yes"], "Nitrokey Connector deployment failed. Rollback?", indicator="=>", default_index=0)
             if index == 1:
                 rollback()
