@@ -1,0 +1,7 @@
+pick
+azure-identity
+azure-mgmt-resource
+azure-mgmt-subscription
+azure-mgmt-cosmosdb
+azure-mgmt-web
+requests
