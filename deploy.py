@@ -197,7 +197,10 @@ def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_cli
     db_perms_poller.result()
     print("Granted database permissions")
 
-# Step 10: Graph API Permissions
+# Step 10: Set up schedule to update
+# TODO
+
+# Step 11: Graph API Permissions
 def graph_permissions(credential, principal_id):
     PERMS = ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"]
     token = credential.get_token(f"{GRAPH_BASE}/.default").token
@@ -224,7 +227,7 @@ def graph_permissions(credential, principal_id):
         print(f"Permission {name} granted")
     print("Permissions assigned")
 
-# Step 11: Enable passkeys
+# Step 12: Enable passkeys
 def enable_passkeys():
     print("Login again with permissions for Entra")
     entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
