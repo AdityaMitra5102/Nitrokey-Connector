@@ -2,6 +2,7 @@ from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.subscription import SubscriptionClient
 from azure.mgmt.web import WebSiteManagementClient
 import hashlib
+import requests
 
 def find_function_app():
     credential = InteractiveBrowserCredential()
@@ -28,10 +29,19 @@ def find_function_app():
     key = keys.function_keys["default"]   # host-level function key
     return key, url
 
+def test(key, url):
+    r = requests.get(
+        f"{url}/alive",
+        headers={"x-functions-key": key},
+    )
+    r.raise_for_status()
+    print(r.json())
+
 def main():
     key, url = find_function_app()
     print("Key: ", key)
     print("URL: ", url)
+    test(key, url)
 
 if __name__=='__main__':
     main()

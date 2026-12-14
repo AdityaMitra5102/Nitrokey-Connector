@@ -8,7 +8,7 @@ app = func.WsgiFunctionApp(app=application.wsgi_app, http_auth_level=func.AuthLe
     schedule="0 0 2 * * *",      # 02:00 every day (NCRONTAB, 6 fields)
     arg_name="timer",
     run_on_startup=False,
-    use_monitor=True,
+    use_monitor=False,
 )
 def nightly_job(timer: func.TimerRequest):
     if timer.past_due:
