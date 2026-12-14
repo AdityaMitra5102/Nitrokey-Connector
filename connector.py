@@ -42,9 +42,9 @@ cached_token = None
 
 if os.environ.get("CROSS_TENANT", "False").strip().lower() == "true":
     entra_credential = ClientSecretCredential(
-        tenant_id=os.environ["ENTRA_TENANT_ID"],
-        client_id=os.environ["CLIENT_ID"],
-        client_secret=os.environ["CLIENT_SECRET"]
+        tenant_id=os.environ.get("ENTRA_TENANT_ID"),
+        client_id=os.environ.get("ENTRA_CLIENT_ID"),
+        client_secret=os.environ.get("ENTRA_CLIENT_SECRET")
     )
 else:
     entra_credential = credential
