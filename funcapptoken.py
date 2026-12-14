@@ -6,7 +6,12 @@ import requests
 import sys
 
 def find_function_app():
+    print("Login with Azure")
     credential = InteractiveBrowserCredential()
+    record = credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
+    tenant_id = record.tenant_id
+    print(f"Logged in with {record.username} at tenant {tenant_id}")
+        
 
     matches = []
     for sub in SubscriptionClient(credential).subscriptions.list():
