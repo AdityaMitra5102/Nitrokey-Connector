@@ -451,7 +451,7 @@ def rollback():
     try:
         resource_client = ResourceManagementClient(credential, subscription_id)
         poller = resource_client.resource_groups.begin_delete(RESOURCE_GROUP_NAME)
-        print(f"Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
+        print(f"Azure Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
         poller.result()
         print("Azure rollback completed")
     except Exception as e:
