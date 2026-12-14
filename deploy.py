@@ -8,6 +8,7 @@ from azure.mgmt.cosmosdb.models import CreateUpdateOptions, SqlContainerCreateUp
 from azure.mgmt.web import WebSiteManagementClient
 from azure.mgmt.web.models import  AppServicePlan, SkuDescription, Site, SiteConfig, NameValuePair, ManagedServiceIdentity, SiteSourceControl
 from azure.mgmt.storage import StorageManagementClient
+from azure.mgmt.storage.models import StorageAccountCreateParameters, Sku, Kind, MinimumTlsVersion
 
 import requests
 import hashlib
@@ -154,18 +155,19 @@ def create_containers(cosmos_mgmt_client, cosmos_account):
 
 def create_storage_account(credential, subscription_id, suffix, location):
     storage_client = StorageManagementClient(credential, subscription_id)
-    storage_account_name = f"NK-Connector-St-{suffix}"
+    storage_account_name = f"nkconnectorst{suffix}"
+    params = StorageAccountCreateParameters(
+        location=location,
+        sku=Sku(name="Standard_LRS"),
+        kind=Kind.STORAGE_V2,
+        enable_https_traffic_only=True,
+        minimum_tls_version=MinimumTlsVersion.TLS1_2,
+        allow_blob_public_access=False
+    )
     storage_account = storage_client.storage_accounts.begin_create(
         RESOURCE_GROUP_NAME,
         storage_account_name,
-        {
-            location: location,
-            "sku": {"name": "Standard_LRS"},
-            "kind": "StorageV2",
-            "enable_https_traffic_only": True,
-            "minimum_tls_version": "TLS1_2",
-            "allow_blob_public_access": False
-        }
+        params
     )
     storage_account.result()
     print(f"Storage account created {storage_account_name}")
@@ -175,7 +177,7 @@ def create_storage_account(credential, subscription_id, suffix, location):
     storage_connection_string=(
         "DefaultEndpointsProtocol=https;"
         f"AccountName={storage_account_name};"
-        f"AccountKey={keys.keys[0].value};"
+        f"AccountKey={keys["keys"][0].value};"
         "EndpointSuffix=core.windows.net"
     )
     print("Storage connection string generated")
@@ -398,10 +400,10 @@ def deploy_connector():
         print("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
     location = get_location(subscription_id, subscription_client)
     create_rg(credential, subscription_id, location)
+    storage_string = create_storage_account(credential, subscription_id, suffix, location)
     cosmos_account, cosmos_endpoint, cosmos_mgmt_client, db_account=create_cosmos_account(credential, suffix, subscription_id, location)
     create_db(cosmos_mgmt_client, cosmos_account)
     create_containers(cosmos_mgmt_client, cosmos_account)
-    storage_string = create_storage_account(credential, subscription_id, suffix, location)
     entra_client_id = ""
     entra_client_secret = ""
     if cross_tenant_deployment:
