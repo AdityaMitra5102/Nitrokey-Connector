@@ -3,7 +3,7 @@ import time
 import requests
 import uuid
 import copy
-from azure.identity import DefaultAzureCredential
+from azure.identity import DefaultAzureCredential, ClientSecretCredential
 from azure.cosmos import CosmosClient
 from azure.cosmos.exceptions import CosmosResourceNotFoundError
 from flask import Flask, request, jsonify
@@ -39,6 +39,18 @@ orders_container = database.get_container_client(orders_container_name)
 credential_container = database.get_container_client(credential_container_name)
 
 cached_token = None
+
+if bool(os.environ.get("CROSS_TENANT", "False").strip().lower()):
+    entra_credential = ClientSecretCredential(
+        tenant_id=os.environ["ENTRA_TENANT_ID"],
+        client_id=os.environ["CLIENT_ID"],
+        client_secret=os.environ["CLIENT_SECRET"]
+    )
+else:
+    entra_credential = credential
+
+
+
 
 app = Flask(__name__)
 
@@ -78,7 +90,7 @@ def get_login_token():
 def _internal_graph_call(path, method, json_body, retry=0):
     if retry > RETRY_THRESHOLD:
         raise RuntimeError("Too many retries")
-    token = credential.get_token(f"{GRAPH_URL}/.default").token
+    token = entra_credential.get_token(f"{GRAPH_URL}/.default").token
     headers = {"Authorization": f"Bearer {token}"}
     if json_body:
         r = requests.request(

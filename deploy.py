@@ -1,4 +1,5 @@
 from pick import pick
+from datetime import datetime, timedelta, timezone
 from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.resource.resources import ResourceManagementClient
 from azure.mgmt.subscription import SubscriptionClient
@@ -25,9 +26,11 @@ credential_container_name = "NITROKEY_TOKEN"
 APPLICATION_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e" # MS Graph CLI Tools ID https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/governance/verify-first-party-apps-sign-in
 COSMOS_DATA_CONTRIBUTOR = "00000000-0000-0000-0000-000000000002" # Hardcoded from https://learn.microsoft.com/en-us/azure/cosmos-db/reference-data-plane-security 
 GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000" # Hardcoded from https://learn.microsoft.com/en-us/graph/permissions-overview
-
+ENTRA_APP = "Nitrokey-Connector-Entra"
 GRAPH_BASE = "https://graph.microsoft.com"
 GRAPH = f"{GRAPH_BASE}/beta"
+PERMISSIONS = ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"]
+SECRET_VALIDITY_DAYS = 180
 
 # Step 1: Login
 def login():
@@ -44,7 +47,16 @@ def login():
     subscription_id = sub_list[index].subscription_id
     print(f"Subscription id: {subscription_id}")
     suffix = hashlib.sha256(subscription_id.encode()).hexdigest()[:10]
-    return credential, subscription_id, subscription_client, suffix
+    record = credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
+    tenant_id = record.tenant_id    
+    return credential, subscription_id, subscription_client, suffix, tenant_id
+
+def login_entra():
+    print("Login with Entra credentials [may be same as Azure credentials if it is on same tenant]")
+    entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
+    record = entra_credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
+    tenant_id = record.tenant_id
+    return entra_credential, tenant_id
 
 # Step 2: Get location
 def get_location(subscription_id, subscription_client):
@@ -134,8 +146,86 @@ def create_containers(cosmos_mgmt_client, cosmos_account):
         container_result = container_poller.result()
         print(f"Container created {container_result.name}")
 
+def create_entra_app(entra_credential):
+    token = entra_credential.get_token(
+        f"{GRAPH_BASE}/Application.ReadWrite.All",
+        f"{GRAPH_BASE}/AppRoleAssignment.ReadWrite.All"
+    ).token
+    session = requests.Session()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+    session.headers.update(headers)
+
+    sp_resp = session.get(f"{GRAPH}/servicePrincipals", params = {"$filter": f"appId eq '{GRAPH_APP_ID}'", "$select": "id,appId,appRoles"})
+    graph_sp = sp_resp.json()["value"][0]
+    graph_sp_id = graph_sp["id"]
+
+    roles = {
+        role["value"]: role["id"]
+        for role in graph_sp["appRoles"]
+        if "Application" in role["allowedMemberTypes"]
+        and role["isEnabled"]
+    }
+
+    for permission in PERMISSIONS:
+        assert permission in roles, "Persmission not available"
+
+    app_creation_params = {
+        "display_name": ENTRA_APP,
+        "signInAudience": "AzureADMyOrg",
+        "requiredResouceAccess": [
+            {
+                "resourceAppId": GRAPH_APP_ID,
+                "resourceAccess": [
+                    {
+                        "id": roles[permission],
+                        "type": "Role"
+                    }
+                    for permission in PERMISSIONS
+                ]
+            }
+        ]
+    }
+    app_resp = session.post(f"{GRAPH}/applications", json = app_creation_params)
+    app_resp.raise_for_status()
+    app = app_resp.json()
+
+    client_id = app["appId"]
+    object_id = app["id"]
+
+    sp_resp = session.post(f"{GRAPH}/servicePrincipals", json={"appId": client_id})
+    sp_resp.raise_for_status()
+    sp = sp_resp.json()
+    sp_id = sp["id"]
+
+    print("App created")
+
+    for permission in PERMISSIONS:
+        perm_param = {
+            "prinicpalId": sp_id,
+            "resourceId": graph_sp_id,
+            "appRoleId": roles[permission]
+        }
+        perm_resp=session.post(f"{GRAPH}/servicePrincipals/{graph_sp_id}/appRoleAssignedTo", json=perm_param)
+        perm_resp.raise_for_status()
+        print(f"Granted {permission}")
+
+    expiry = datetime.now(timezone.utc) + timedelta(days = SECRET_VALIDITY_DAYS)
+    secret_params = {
+        "passwordCredential": {
+            "displayName": "Auth token",
+            "endDateTime": expiry.isoformat()
+        }
+    }
+    secret_resp = session.post(f"{GRAPH}/applications/{object_id}/addPassword", json=secret_params)
+    secret_resp.raise_for_status()
+    client_secret = secret_resp.json()["secretText"]
+    return client_id, client_secret
+
 # Step 7: Create app
-def create_app(suffix, credential, subscription_id, location, cosmos_endpoint):
+def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, cross_tenant, entra_client_id, entra_client_secret, entra_tenant):
     app_name = f"nitrokey-connector-app-{suffix}"
     app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
     plan_name = "nk-connector-app-plan"
@@ -165,6 +255,10 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint):
                     NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                     NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
                     NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="true"),
+                    NameValuePair(name="CROSS_TENANT", value="true" if cross_tenant else "false"),
+                    NameValuePair(name="ENTRA_TENANT_ID", value=entra_tenant),
+                    NameValuePair(name="ENTRA_CLIENT_ID", value=entra_client_id),
+                    NameValuePair(name="ENTRA_CLIENT_SECRET", value=entra_client_secret)
                 ],
             ),
         ),
@@ -202,7 +296,6 @@ def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_cli
 
 # Step 11: Graph API Permissions
 def graph_permissions(credential, principal_id):
-    PERMS = ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"]
     token = credential.get_token(f"{GRAPH_BASE}/.default").token
     h = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -216,7 +309,7 @@ def graph_permissions(credential, principal_id):
     current_perms_resp.raise_for_status()
     current_perms = {perm["appRoleId"] for perm in current_perms_resp.json()["value"]}
 
-    for name in PERMS:
+    for name in PERMISSIONS:
         app_role_id = graph_roles[name]
         if app_role_id in current_perms:
             print(f"Permission {name} already granted")
@@ -228,9 +321,7 @@ def graph_permissions(credential, principal_id):
     print("Permissions assigned")
 
 # Step 12: Enable passkeys
-def enable_passkeys():
-    print("Login again with permissions for Entra")
-    entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
+def enable_passkeys(entra_credential):
     FIDO2_PATH = "/policies/authenticationMethodsPolicy/authenticationMethodConfigurations/fido2"
     token = entra_credential.get_token(f"{GRAPH_BASE}/Policy.ReadWrite.AuthenticationMethod").token
     h = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -263,34 +354,76 @@ def enable_passkeys():
 
 # Full chain
 def deploy_connector():
-    global credential, subscription_id
-    credential, subscription_id, subscription_client, suffix = login()
+    global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
+    credential, subscription_id, subscription_client, suffix, azure_tenant = login()
+    entra_credential, entra_tenant = login_entra()
+    cross_tenant_deployment = azure_tenant!=entra_tenant
+    if cross_tenant_deployment:
+        print("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
     location = get_location(subscription_id, subscription_client)
     create_rg(credential, subscription_id, location)
     cosmos_account, cosmos_endpoint, cosmos_mgmt_client, db_account=create_cosmos_account(credential, suffix, subscription_id, location)
     create_db(cosmos_mgmt_client, cosmos_account)
     create_containers(cosmos_mgmt_client, cosmos_account)
-    app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint)
+    entra_client_id = ""
+    entra_client_secret = ""
+    if cross_tenant_deployment:
+        entra_client_id, entra_client_secret = create_entra_app(entra_credential)
+    app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
     deploy_app(app_name, app_mgmt_client)
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
-    enable_passkeys()
-    graph_permissions(credential, principal_id)
+    enable_passkeys(entra_credential)
+    if not cross_tenant_deployment:
+        graph_permissions(credential, principal_id)
 
 # Rollback
+
+def rollback_entra(entra_credential):
+    token = entra_credential.get_token(f"{GRAPH_BASE}/Application.ReadWrite.All").token
+    headers = {"Authorization": f"Bearer {token}"}
+    search_params = {
+        "$filter": f"displayName eq '{ENTRA_APP}'",
+        "$select": "id,appId,displayName"
+    }
+    search_resp = requests.get(f"{GRAPH}/applications", headers = headers, params=search_params)
+    search_resp.raise_for_status()
+    apps = search_resp.json()["value"]
+    for app in apps:
+        app_id =app["id"]
+        name = app["displayName"]
+        resp = requests.delete(f"{GRAPH}/applications/{app_id}", headers=headers)
+        resp.raise_for_status()
+        print(f"Deleted {name} from Entra")
+
+
 def rollback():
-    global credential, subscription_id
+    global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
     if not credential:
-        credential, subscription_id, _, _ = login()
-    resource_client = ResourceManagementClient(credential, subscription_id)
-    poller = resource_client.resource_groups.begin_delete(RESOURCE_GROUP_NAME)
-    print(f"Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
-    poller.result()
+        credential, subscription_id, _, _, azure_tenant = login()
+    if not entra_credential:
+        entra_credential, entra_tenant = login_entra()
+    if azure_tenant != entra_tenant:
+        print("Cross tenant deployment was used")
+        try:
+            rollback_entra(entra_credential)
+            print("Entra rollback completed")  
+        except Exception as e:
+            print(e)
+    try:
+        resource_client = ResourceManagementClient(credential, subscription_id)
+        poller = resource_client.resource_groups.begin_delete(RESOURCE_GROUP_NAME)
+        print(f"Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
+        poller.result()
+        print("Azure rollback completed")
+    except Exception as e:
+        print(e)
     print("Rollback completed")
     print("Passkeys policy was not reverted")
 
 def main():
-    global credential
+    global credential, entra_credential
     credential = None
+    entra_credential = None
     if "--deploy" in sys.argv and "--rollback" in sys.argv:
         raise ValueError("Cannot deploy and rollback together")
     if "--deploy" not in sys.argv and "--rollback" not in sys.argv:
