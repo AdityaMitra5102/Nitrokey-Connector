@@ -409,8 +409,8 @@ def deploy_connector():
     if cross_tenant_deployment:
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
     app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
-    deploy_app(app_name, app_mgmt_client)
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
+    deploy_app(app_name, app_mgmt_client)
     enable_passkeys(entra_credential)
     if not cross_tenant_deployment:
         graph_permissions(credential, principal_id)

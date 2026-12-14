@@ -1,4 +1,4 @@
-from connector import app as application, refresh_orders_from_odoo
+from connector_debug import app as application, refresh_orders_from_odoo
 import azure.functions as func
 import logging
 app = func.WsgiFunctionApp(app=application.wsgi_app, http_auth_level=func.AuthLevel.FUNCTION)

@@ -40,10 +40,11 @@ def test(key, url):
 
 def main():
     key, url = find_function_app()
-    print("Key: ", key)
-    print("URL: ", url)
     if "--test" in sys.argv:
         test(key, url)
+    else:
+        print("Key: ", key)
+        print("URL: ", url)
 
 if __name__=='__main__':
     main()
