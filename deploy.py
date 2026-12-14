@@ -292,7 +292,6 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
                     NameValuePair(name="AzureWebJobsSecretStorageType", value="files"),
                     NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                     NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
-                    NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="1"),
                     NameValuePair(name="AzureWebJobsStorage", value=storage_string),
                     NameValuePair(name="CROSS_TENANT", value="true" if cross_tenant else "false"),
                     NameValuePair(name="ENTRA_TENANT_ID", value=entra_tenant),
@@ -302,6 +301,7 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
             ),
         ),
     ).result()
+    app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
     principal_id = app.identity.principal_id
     print(f"App created id: {principal_id}")
     print(f"App URL https://{app_name}.azurewebsites.net")
@@ -311,9 +311,10 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
 def deploy_app(app_name, app_mgmt_client):
     app_deployment = app_mgmt_client.web_apps.begin_create_or_update_source_control(
         RESOURCE_GROUP_NAME, app_name, 
-        SiteSourceControl(repo_url = APP_URL, branch=BRANCH, is_manual_integration=True, is_git_hub_action=False),
+        SiteSourceControl(repo_url = APP_URL, branch=BRANCH, is_manual_integration=False, is_git_hub_action=False),
     )
     app_deployment_result = app_deployment.result()
+    app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
     print("App deployed")
 
 # Step 9: CosmosDB Permissions
