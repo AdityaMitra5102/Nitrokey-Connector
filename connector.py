@@ -40,7 +40,7 @@ credential_container = database.get_container_client(credential_container_name)
 
 cached_token = None
 
-if bool(os.environ.get("CROSS_TENANT", "False").strip().lower()):
+if os.environ.get("CROSS_TENANT", "False").strip().lower() == "true":
     entra_credential = ClientSecretCredential(
         tenant_id=os.environ["ENTRA_TENANT_ID"],
         client_id=os.environ["CLIENT_ID"],
@@ -50,10 +50,7 @@ else:
     entra_credential = credential
 
 
-
-
 app = Flask(__name__)
-
 
 @app.errorhandler(Exception)
 def handle_exception(e):
