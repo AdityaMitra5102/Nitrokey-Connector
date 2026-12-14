@@ -28,7 +28,7 @@ def get_order(order_id, token):
         return _get_order_internal(f"{order_id}{COMPLETE_MARKER}", token)
 
 
-def validate_token(token):
+def odoo_validate_token(token):
     endpoint = f"{ENDPOINT_BASE}/{token}"
     resp = requests.get(endpoint)
     resp.raise_for_status()

@@ -13,7 +13,7 @@ from datetime import datetime
 from odooapi import (
     create_order,
     get_order,
-    validate_token,
+    odoo_validate_token,
     list_orders,
     list_pending_orders,
     list_completed_orders,
@@ -59,69 +59,9 @@ def handle_exception(e):
     return jsonify({"reason": str(e)}), 503
 
 
-
-def validate_login_token(token):
-    try:
-        validate_token(token)
-        return True
-    except Exception:
-        return False
-
-
-def get_login_token():
-    global cached_token
-    if cached_token:
-        return cached_token
-    try:
-        token = credential_container.read_item(
-            item="NITROKEY_TOKEN", partition_key="CREDENTIAL"
-        ).get("value", None)
-    except CosmosResourceNotFoundError:
-        token = None
-    if token:
-        if not validate_login_token(token):
-            token = None
-    cached_token = token
-    return token
-
-
-def _internal_graph_call(path, method, json_body, retry=0):
-    if retry > RETRY_THRESHOLD:
-        raise RuntimeError("Too many retries")
-    token = entra_credential.get_token(f"{GRAPH_URL}/.default").token
-    headers = {"Authorization": f"Bearer {token}"}
-    if json_body:
-        r = requests.request(
-            method, f"{GRAPH}{path}", headers=headers, json=json_body, timeout=30
-        )
-    else:
-        r = requests.request(method, f"{GRAPH}{path}", headers=headers, timeout=30)
-    if r.status_code == 429:
-        retry_delay = int(r.headers.get("Retry-After", 10))
-        time.sleep(retry_delay)
-        return _internal_graph_call(path, method, json_body, retry=retry + 1)
-    if not r.ok:
-        raise RuntimeError(
-            f"Graph {r.status_code}: {r.text} (request-id={r.headers.get('request-id', '')})"
-        )
-    return r.json()
-
-
-def graph_call(path, method="GET", json_body={}):
-    value = []
-    while path:
-        data = _internal_graph_call(path, method, json_body)
-        if "value" not in data:  # Not using pagination
-            return data
-        value.extend(data.get("value", []))
-        next_link = data.get("@odata.nextLink")
-        path = next_link.removeprefix(GRAPH) if next_link else None
-    return value
-
-
 @app.route("/alive")
 def alive():
-    return jsonify({"status": "running"})
+    return jsonify({"status": "running", "v": 1})
 
 def refresh_orders_from_odoo():
     print("OK")
