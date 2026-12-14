@@ -14,6 +14,7 @@ import requests
 import hashlib
 import uuid
 import sys
+import time
 
 RESOURCE_GROUP_NAME = "Nitrokey-Connector-RG"
 
@@ -399,7 +400,7 @@ def enable_passkeys(entra_credential):
 
 def test_function(app_mgmt_client, app_url, app_name):
     print("Waiting for app to start")
-    keys = app_mgmt_client.list_host_keys(RESOURCE_GROUP_NAME, app_name)
+    keys = app_mgmt_client.web_apps.list_host_keys(RESOURCE_GROUP_NAME, app_name)
     key = keys.function_keys["default"]
     retry = 20
     delay = 20
@@ -408,10 +409,10 @@ def test_function(app_mgmt_client, app_url, app_name):
             resp = requests.get(f"{app_url}/alive", headers={"x-functions-key": key})
             resp.raise_for_status()
             print("Function alive")
-            return True
+            return
         except Exception as e:
-            continue
-    return False
+            time.sleep(delay)
+    raise ValueError("Deployment failed")
 
 
 # Full chain
