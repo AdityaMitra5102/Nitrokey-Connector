@@ -28,17 +28,18 @@ database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
 
-
+cached_token = None
 fidoFields = ["FidoRequest", "FidoResponse"]
-cosmos_endpt = os.environ.get("COSMOS_ENDPOINT")
 credential = DefaultAzureCredential()
-cosmos_client = CosmosClient(cosmos_endpt, credential=credential)
+entra_credential = credential
 
+
+cosmos_endpt = os.environ.get("COSMOS_ENDPOINT")
+cosmos_client = CosmosClient(cosmos_endpt, credential=credential)
 database = cosmos_client.get_database_client(database_name)
 orders_container = database.get_container_client(orders_container_name)
 credential_container = database.get_container_client(credential_container_name)
 
-cached_token = None
 
 if os.environ.get("CROSS_TENANT", "False").strip().lower() == "true":
     entra_credential = ClientSecretCredential(
