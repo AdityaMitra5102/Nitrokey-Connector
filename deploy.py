@@ -34,6 +34,8 @@ GRAPH = f"{GRAPH_BASE}/beta"
 PERMISSIONS = ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"]
 SECRET_VALIDITY_DAYS = 180
 
+DISABLE_ATTESTATION = True # Set this as false once Nitrokey is published to MDS and Microsoft uses it
+
 # Step 1: Login
 def login():
     print("Login with Azure credentials")
@@ -371,12 +373,14 @@ def enable_passkeys(entra_credential):
     if profiles:
         for p in profiles:
             p["attestationEnforcement"] = "disabled"
-            p.setdefault("keyRestrictions", {"enforcementType": "allow", "aaGuids": []})["isEnforced"] = False
+            if DISABLE_ATTESTATION:
+                p.setdefault("keyRestrictions", {"enforcementType": "allow", "aaGuids": []})["isEnforced"] = False
         body["passkeyProfiles"] = profiles
         default_id = cur.get("defaultPasskeyProfile") or profiles[0]["id"]
         body["includeTargets"] = [{"targetType": "group", "id": "all_users", "isRegistrationRequired": False, "allowedPasskeyProfiles": [default_id]}]
     else:
-        body["isAttestationEnforced"] = False
+        if DISABLE_ATTESTATION:
+            body["isAttestationEnforced"] = False
         body["keyRestrictions"] = {"isEnforced": False, "enforcementType": "block", "aaGuids": []}
         body["includeTargets"] = [{"targetType": "group", "id": "all_users", "isRegistrationRequired": False}]
 
