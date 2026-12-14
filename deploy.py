@@ -173,9 +173,9 @@ def create_entra_app(entra_credential):
         assert permission in roles, "Persmission not available"
 
     app_creation_params = {
-        "display_name": ENTRA_APP,
+        "displayName": ENTRA_APP,
         "signInAudience": "AzureADMyOrg",
-        "requiredResouceAccess": [
+        "requiredResourceAccess": [
             {
                 "resourceAppId": GRAPH_APP_ID,
                 "resourceAccess": [
@@ -204,7 +204,7 @@ def create_entra_app(entra_credential):
 
     for permission in PERMISSIONS:
         perm_param = {
-            "prinicpalId": sp_id,
+            "principalId": sp_id,
             "resourceId": graph_sp_id,
             "appRoleId": roles[permission]
         }
