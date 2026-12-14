@@ -3,6 +3,7 @@ from azure.mgmt.subscription import SubscriptionClient
 from azure.mgmt.web import WebSiteManagementClient
 import hashlib
 import requests
+import sys
 
 def find_function_app():
     credential = InteractiveBrowserCredential()
@@ -41,7 +42,8 @@ def main():
     key, url = find_function_app()
     print("Key: ", key)
     print("URL: ", url)
-    test(key, url)
+    if "--test" in sys.argv:
+        test(key, url)
 
 if __name__=='__main__':
     main()
