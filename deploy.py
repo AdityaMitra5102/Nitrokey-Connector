@@ -293,6 +293,7 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
                     NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                     NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
                     NameValuePair(name="AzureWebJobsStorage", value=storage_string),
+                    NameValuePair(name="AzureWebJobsFeatureFlags", value="EnableWorkerIndexing"),
                     NameValuePair(name="CROSS_TENANT", value="true" if cross_tenant else "false"),
                     NameValuePair(name="ENTRA_TENANT_ID", value=entra_tenant),
                     NameValuePair(name="ENTRA_CLIENT_ID", value=entra_client_id),
@@ -301,20 +302,24 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
             ),
         ),
     ).result()
-    app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
+    
     principal_id = app.identity.principal_id
     print(f"App created id: {principal_id}")
-    print(f"App URL https://{app_name}.azurewebsites.net")
-    return app_name, app_mgmt_client, principal_id
+    app_url = f"https://{app_name}.azurewebsites.net"
+    print(f"App URL {app_url}")
+    return app_name, app_url, app_mgmt_client, principal_id
 
 # Step 8: Deploy app
 def deploy_app(app_name, app_mgmt_client):
     app_deployment = app_mgmt_client.web_apps.begin_create_or_update_source_control(
         RESOURCE_GROUP_NAME, app_name, 
-        SiteSourceControl(repo_url = APP_URL, branch=BRANCH, is_manual_integration=False, is_git_hub_action=False),
+        SiteSourceControl(repo_url = APP_URL, branch=BRANCH, is_manual_integration=True, is_git_hub_action=False),
     )
     app_deployment_result = app_deployment.result()
-    app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
+    try:
+        app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
+    except Exception as e:
+        pass
     print("App deployed")
 
 # Step 9: CosmosDB Permissions
@@ -392,6 +397,23 @@ def enable_passkeys(entra_credential):
     r.raise_for_status()
     print("Passkeys enabled")
 
+def test_function(app_mgmt_client, app_url, app_name):
+    print("Waiting for app to start")
+    keys = app_mgmt_client.list_host_keys(RESOURCE_GROUP_NAME, app_name)
+    key = keys.function_keys["default"]
+    retry = 20
+    delay = 20
+    for _ in range(retry):
+        try:
+            resp = requests.get(f"{app_url}/alive", headers={"x-functions-key": key})
+            resp.raise_for_status()
+            print("Function alive")
+            return True
+        except Exception as e:
+            continue
+    return False
+
+
 # Full chain
 def deploy_connector():
     global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
@@ -410,12 +432,14 @@ def deploy_connector():
     entra_client_secret = ""
     if cross_tenant_deployment:
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
-    app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
+    app_name, app_url, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     if not cross_tenant_deployment:
         graph_permissions(credential, principal_id)
     enable_passkeys(entra_credential)
     deploy_app(app_name, app_mgmt_client)
+    test_function(app_mgmt_client, app_url, app_name)
+
 
 # Rollback
 
