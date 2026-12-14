@@ -413,8 +413,8 @@ def deploy_connector():
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     if not cross_tenant_deployment:
         graph_permissions(credential, principal_id)
-    deploy_app(app_name, app_mgmt_client)
     enable_passkeys(entra_credential)
+    deploy_app(app_name, app_mgmt_client)
 
 # Rollback
 
