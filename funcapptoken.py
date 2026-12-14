@@ -41,7 +41,7 @@ def test(key, url):
         headers={"x-functions-key": key},
     )
     r.raise_for_status()
-    print(r.json())
+    print("App is active")
 
 def main():
     key, url = find_function_app()

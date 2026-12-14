@@ -71,6 +71,7 @@ def get_location(subscription_id, subscription_client):
     options = [location.name for location in locations]
     _, index = pick(options, "Choose location", indicator = "=>", default_index=0)
     location = locations[index].name
+    print(f"Location chosen {location}")
     return location
 
 # Step 3: Create RG
