@@ -7,6 +7,8 @@ from azure.mgmt.cosmosdb import CosmosDBManagementClient
 from azure.mgmt.cosmosdb.models import CreateUpdateOptions, SqlContainerCreateUpdateParameters, SqlContainerResource, SqlDatabaseCreateUpdateParameters, SqlDatabaseResource, Capability, ConsistencyPolicy, ContainerPartitionKey, DatabaseAccountCreateUpdateParameters, DefaultConsistencyLevel, Location, SqlRoleAssignmentCreateUpdateParameters
 from azure.mgmt.web import WebSiteManagementClient
 from azure.mgmt.web.models import  AppServicePlan, SkuDescription, Site, SiteConfig, NameValuePair, ManagedServiceIdentity, SiteSourceControl
+from azure.mgmt.storage import StorageManagementClient
+
 import requests
 import hashlib
 import uuid
@@ -148,6 +150,35 @@ def create_containers(cosmos_mgmt_client, cosmos_account):
         container_result = container_poller.result()
         print(f"Container created {container_result.name}")
 
+def create_storage_account(credential, subscription_id, suffix, location):
+    storage_client = StorageManagementClient(credential, subscription_id)
+    storage_account_name = f"NK-Connector-St-{suffix}"
+    storage_account = storage_client.storage_accounts.begin_create(
+        RESOURCE_GROUP_NAME,
+        storage_account_name,
+        {
+            location: location,
+            "sku": {"name": "Standard_LRS"},
+            "kind": "StorageV2",
+            "enable_https_traffic_only": True,
+            "minimum_tls_version": "TLS1_2",
+            "allow_blob_public_access": False
+        }
+    )
+    storage_account.result()
+    print(f"Storage account created {storage_account_name}")
+
+    keys = storage_client.storage_accounts.list_keys(RESOURCE_GROUP_NAME, storage_account_name)
+
+    storage_connection_string=(
+        "DefaultEndpointsProtocol=https;"
+        f"AccountName={storage_account_name};"
+        f"AccountKey={keys.keys[0].value};"
+        "EndpointSuffix=core.windows.net"
+    )
+    print("Storage connection string generated")
+    return storage_connection_string
+
 def create_entra_app(entra_credential):
     token = entra_credential.get_token(
         f"{GRAPH_BASE}/Application.ReadWrite.All",
@@ -227,7 +258,7 @@ def create_entra_app(entra_credential):
     return client_id, client_secret
 
 # Step 7: Create app
-def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, cross_tenant, entra_client_id, entra_client_secret, entra_tenant):
+def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant, entra_client_id, entra_client_secret, entra_tenant):
     app_name = f"nitrokey-connector-app-{suffix}"
     app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
     plan_name = "nk-connector-app-plan"
@@ -257,6 +288,7 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, c
                     NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                     NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
                     NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="1"),
+                    NameValuePair(name="AzureWebJobsStorage", value=storage_string),
                     NameValuePair(name="CROSS_TENANT", value="true" if cross_tenant else "false"),
                     NameValuePair(name="ENTRA_TENANT_ID", value=entra_tenant),
                     NameValuePair(name="ENTRA_CLIENT_ID", value=entra_client_id),
@@ -365,11 +397,12 @@ def deploy_connector():
     cosmos_account, cosmos_endpoint, cosmos_mgmt_client, db_account=create_cosmos_account(credential, suffix, subscription_id, location)
     create_db(cosmos_mgmt_client, cosmos_account)
     create_containers(cosmos_mgmt_client, cosmos_account)
+    storage_string = create_storage_account(credential, subscription_id, suffix, location)
     entra_client_id = ""
     entra_client_secret = ""
     if cross_tenant_deployment:
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
-    app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
+    app_name, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
     deploy_app(app_name, app_mgmt_client)
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     enable_passkeys(entra_credential)
