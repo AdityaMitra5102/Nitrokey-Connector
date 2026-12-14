@@ -273,10 +273,7 @@ def make_order():
     order_with_fido = full_order_fido_creation(transformed_orders)
     return jsonify({"status": "success"})
 
-
-# This function is to be scheduled nightly
-@app.route("/refreshorder", methods=["POST"])
-def refresh_orders():
+def refresh_orders_from_odoo():
     order_id_list = list_pending_orders(get_login_token())
     updated = []
     invalid = []
@@ -292,14 +289,18 @@ def refresh_orders():
             invalid.append(order_id)
         except Exception:
             failed.append(order_id)
-    return jsonify(
-        {
+            
+    return {
             "updated": updated,
             "notupdated": notupdated,
             "invalid": invalid,
             "failed": failed,
         }
-    )
+
+# This function is to be scheduled nightly
+@app.route("/refreshorder", methods=["POST"])
+def refresh_orders():
+    return jsonify(refresh_orders_from_odoo())
 
 
 @app.route("/orders", methods=["GET"])
