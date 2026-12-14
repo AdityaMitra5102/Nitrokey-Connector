@@ -48,7 +48,8 @@ def login():
     print(f"Subscription id: {subscription_id}")
     suffix = hashlib.sha256(subscription_id.encode()).hexdigest()[:10]
     record = credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
-    tenant_id = record.tenant_id    
+    tenant_id = record.tenant_id
+    print(f"Azure logged in with {record.username} at tenant {tenant_id}")
     return credential, subscription_id, subscription_client, suffix, tenant_id
 
 def login_entra():
@@ -56,6 +57,7 @@ def login_entra():
     entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
     record = entra_credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
     tenant_id = record.tenant_id
+    print(f"Entra logged in with {record.username} at tenant {tenant_id}")
     return entra_credential, tenant_id
 
 # Step 2: Get location
@@ -200,7 +202,7 @@ def create_entra_app(entra_credential):
     sp = sp_resp.json()
     sp_id = sp["id"]
 
-    print("App created")
+    print("Entra App created")
 
     for permission in PERMISSIONS:
         perm_param = {
@@ -254,7 +256,7 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, c
                     NameValuePair(name="AzureWebJobsSecretStorageType", value="files"),
                     NameValuePair(name="ENABLE_ORYX_BUILD", value="true"),
                     NameValuePair(name="COSMOS_ENDPOINT", value=cosmos_endpoint),
-                    NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="true"),
+                    NameValuePair(name="WEBSITE_RUN_FROM_PACKAGE", value="1"),
                     NameValuePair(name="CROSS_TENANT", value="true" if cross_tenant else "false"),
                     NameValuePair(name="ENTRA_TENANT_ID", value=entra_tenant),
                     NameValuePair(name="ENTRA_CLIENT_ID", value=entra_client_id),
@@ -291,8 +293,6 @@ def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_cli
     db_perms_poller.result()
     print("Granted database permissions")
 
-# Step 10: Set up schedule to update
-# TODO
 
 # Step 11: Graph API Permissions
 def graph_permissions(credential, principal_id):

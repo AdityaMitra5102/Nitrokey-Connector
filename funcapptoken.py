@@ -1,0 +1,37 @@
+from azure.identity import InteractiveBrowserCredential
+from azure.mgmt.subscription import SubscriptionClient
+from azure.mgmt.web import WebSiteManagementClient
+import hashlib
+
+def find_function_app():
+    credential = InteractiveBrowserCredential()
+
+    matches = []
+    for sub in SubscriptionClient(credential).subscriptions.list():
+        client = WebSiteManagementClient(credential, sub.subscription_id)
+        suffix = hashlib.sha256(sub.subscription_id.encode()).hexdigest()[:10]
+        name = f"nitrokey-connector-app-{suffix}"
+        for site in client.web_apps.list():
+            if "functionapp" in (site.kind or "") and name.lower() in site.name.lower():
+                matches.append((client, site))
+
+    if not matches:
+        raise LookupError(f"No function app matching '{name}'")
+    if len(matches) > 1:
+        print("Multiple matches:", [s.name for _, s in matches])
+
+    client, site = matches[0]
+    rg = site.id.split("/")[4]
+    keys = client.web_apps.list_host_keys(rg, site.name)
+
+    url = f"https://{site.default_host_name}"
+    key = keys.function_keys["default"]   # host-level function key
+    return key, url
+
+def main():
+    key, url = find_function_app()
+    print("Key: ", key)
+    print("URL: ", url)
+
+if __name__=='__main__':
+    main()
