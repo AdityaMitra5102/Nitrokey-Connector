@@ -349,7 +349,15 @@ components:
 
     DeviceType:
       type: string
-      description: Compared case-insensitively.
+      description: |
+        Device type code, compared case-insensitively.
+
+        | Code | Device |
+        |------|--------|
+        | `NK3AN` | Nitrokey 3A NFC |
+        | `NK3AM` | Nitrokey 3A Mini |
+        | `NK3CN` | Nitrokey 3C NFC |
+        | `NKPK` | Nitrokey Passkey |
       enum: [NK3AN, NK3AM, NK3CN, NKPK]
 
     OrderRequest:
@@ -418,5 +426,5 @@ components:
         status: shipped
         provisioned: true
         timestamp: "15/12/2026 10:30:00 CET"
-        pin: "0000"
+        pin: "123456"
         trackingLink: https://tracking.example.com/1234567890
