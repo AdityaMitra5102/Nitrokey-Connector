@@ -1,12 +1,13 @@
 openapi: 3.0.3
 info:
-  title: Nitrokey Connector
+  title: Nitrokey Order Connector API
   version: 1.0.0
   description: |
-    Connector API for ordering Nitrokey devices for users and tracking the orders.
+    API for ordering Nitrokey devices for users and tracking the orders.
 
-    Every endpoint requires a function key, sent in the `x-functions-key` header. Requests
-    without a valid key get HTTP 401.
+    Every endpoint requires a function key, sent in the `x-functions-key` header, except the
+    three documentation endpoints under `/doc/`, which are anonymous. Requests without a valid
+    key get HTTP 401.
 
     Most failures (validation errors, unknown users, upstream errors) are returned as
     HTTP 503 with `{"reason": "<message>"}`.
@@ -25,6 +26,7 @@ tags:
   - name: Directory
   - name: Orders
   - name: Health
+  - name: Documentation
 
 paths:
   /login:
@@ -265,6 +267,51 @@ paths:
 
         "401":
           $ref: "#/components/responses/Unauthorized"
+  /doc/:
+    get:
+      tags: [Documentation]
+      summary: Swagger UI
+      description: Opens this API documentation in Swagger UI. No authentication required.
+      operationId: docsRoot
+      security: []
+      responses:
+        "200":
+          description: Swagger UI page
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /doc/index.html:
+    get:
+      tags: [Documentation]
+      summary: Swagger UI (index page)
+      description: Same as `/doc/`. No authentication required.
+      operationId: docsIndex
+      security: []
+      responses:
+        "200":
+          description: Swagger UI page
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /doc/openapi.yaml:
+    get:
+      tags: [Documentation]
+      summary: OpenAPI specification
+      description: The OpenAPI document for this API, in YAML. No authentication required.
+      operationId: docsSpec
+      security: []
+      responses:
+        "200":
+          description: OpenAPI specification
+          content:
+            application/yaml:
+              schema:
+                type: string
+
 components:
   securitySchemes:
     functionKey:
