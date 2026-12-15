@@ -38,9 +38,10 @@ SECRET_VALIDITY_DAYS = 180
 
 DISABLE_ATTESTATION = True # Set this as false once Nitrokey is published to MDS and Microsoft uses it
 
+
 # Step 1: Login
 def login():
-    print("Login with Azure credentials")
+    show("Login with Azure credentials")
     credential = InteractiveBrowserCredential()
     subscription_client = SubscriptionClient(credential)
     sub_list = list(subscription_client.subscriptions.list())
@@ -48,31 +49,31 @@ def login():
         index = 0
     else:
         options = [f"{sub.display_name}: {sub.subscription_id}" for sub in sub_list]
-        _, index = pick(options, "Choose subscription", indicator="=>", default_index=0)
+        index = choose_menu(options, "Choose subscription")
 
     subscription_id = sub_list[index].subscription_id
-    print(f"Subscription id: {subscription_id}")
+    show(f"Subscription id: {subscription_id}")
     suffix = hashlib.sha256(subscription_id.encode()).hexdigest()[:10]
     record = credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
     tenant_id = record.tenant_id
-    print(f"Azure logged in with {record.username} at tenant {tenant_id}")
+    show(f"Azure logged in with {record.username} at tenant {tenant_id}")
     return credential, subscription_id, subscription_client, suffix, tenant_id
 
 def login_entra():
-    print("Login with Entra credentials [may be same as Azure credentials if it is on same tenant]")
+    show("Login with Entra credentials [may be same as Azure credentials if it is on same tenant]")
     entra_credential = InteractiveBrowserCredential(client_id = APPLICATION_ID)
     record = entra_credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
     tenant_id = record.tenant_id
-    print(f"Entra logged in with {record.username} at tenant {tenant_id}")
+    show(f"Entra logged in with {record.username} at tenant {tenant_id}")
     return entra_credential, tenant_id
 
 # Step 2: Get location
 def get_location(subscription_id, subscription_client):
     locations = list(subscription_client.subscriptions.list_locations(subscription_id))
     options = [location.name for location in locations]
-    _, index = pick(options, "Choose location", indicator = "=>", default_index=0)
+    index = choose_menu(options, "Choose location")
     location = locations[index].name
-    print(f"Location chosen {location}")
+    show(f"Location chosen {location}")
     return location
 
 # Step 3: Create RG
@@ -82,7 +83,7 @@ def create_rg(credential, subscription_id, location):
         resource_client.providers.register(ns)
 
     rg_result = resource_client.resource_groups.create_or_update(RESOURCE_GROUP_NAME, { "location": location })
-    print(f"Resource Group created {rg_result.name} at {rg_result.location} region")
+    show(f"Resource Group created {rg_result.name} at {rg_result.location} region")
 
 # Step 4: Create DB Account
 def create_cosmos_account(credential, suffix, subscription_id, location):
@@ -112,7 +113,7 @@ def create_cosmos_account(credential, suffix, subscription_id, location):
     db_account_poller=cosmos_mgmt_client.database_accounts.begin_create_or_update(resource_group_name = RESOURCE_GROUP_NAME, account_name = cosmos_account, create_update_parameters=db_account_params,)
     db_account = db_account_poller.result()
     cosmos_endpoint = db_account.document_endpoint
-    print(f"Database account created: {cosmos_endpoint}")
+    show(f"Database account created: {cosmos_endpoint}")
     return cosmos_account, cosmos_endpoint, cosmos_mgmt_client, db_account
 
 # Step 5: Create Database
@@ -128,7 +129,7 @@ def create_db(cosmos_mgmt_client, cosmos_account):
         create_update_sql_database_parameters = db_params,
     )
     db_result = db_poller.result()
-    print(f"Database created {db_result.name}")
+    show(f"Database created {db_result.name}")
 
 
 # Step 6: Create containers
@@ -153,7 +154,7 @@ def create_containers(cosmos_mgmt_client, cosmos_account):
         )
 
         container_result = container_poller.result()
-        print(f"Container created {container_result.name}")
+        show(f"Container created {container_result.name}")
 
 def create_storage_account(credential, subscription_id, suffix, location):
     storage_client = StorageManagementClient(credential, subscription_id)
@@ -172,7 +173,7 @@ def create_storage_account(credential, subscription_id, suffix, location):
         params
     )
     storage_account.result()
-    print(f"Storage account created {storage_account_name}")
+    show(f"Storage account created {storage_account_name}")
 
     keys = storage_client.storage_accounts.list_keys(RESOURCE_GROUP_NAME, storage_account_name)
 
@@ -182,7 +183,7 @@ def create_storage_account(credential, subscription_id, suffix, location):
         f"AccountKey={keys["keys"][0].value};"
         "EndpointSuffix=core.windows.net"
     )
-    print("Storage connection string generated")
+    show("Storage connection string generated")
     return storage_connection_string
 
 def create_entra_app(entra_credential):
@@ -239,7 +240,7 @@ def create_entra_app(entra_credential):
     sp = sp_resp.json()
     sp_id = sp["id"]
 
-    print("Entra App created")
+    show("Entra App created")
 
     for permission in PERMISSIONS:
         perm_param = {
@@ -249,7 +250,7 @@ def create_entra_app(entra_credential):
         }
         perm_resp=session.post(f"{GRAPH}/servicePrincipals/{graph_sp_id}/appRoleAssignedTo", json=perm_param)
         perm_resp.raise_for_status()
-        print(f"Granted {permission}")
+        show(f"Granted {permission}")
 
     expiry = datetime.now(timezone.utc) + timedelta(days = SECRET_VALIDITY_DAYS)
     secret_params = {
@@ -305,9 +306,9 @@ def create_app(suffix, credential, subscription_id, location, cosmos_endpoint, s
     ).result()
     
     principal_id = app.identity.principal_id
-    print(f"App created id: {principal_id}")
+    show(f"App created id: {principal_id}")
     app_url = f"https://{app_name}.azurewebsites.net"
-    print(f"App URL {app_url}")
+    show(f"App URL {app_url}")
     return app_name, app_url, app_mgmt_client, principal_id
 
 # Step 8: Deploy app
@@ -321,7 +322,7 @@ def deploy_app(app_name, app_mgmt_client):
         app_mgmt_client.web_apps.sync_function_triggers(RESOURCE_GROUP_NAME, app_name)
     except Exception as e:
         pass
-    print("App deployed")
+    show("App deployed")
 
 # Step 9: CosmosDB Permissions
 def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client):
@@ -335,7 +336,7 @@ def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_cli
         )
     )
     db_perms_poller.result()
-    print("Granted database permissions")
+    show("Granted database permissions")
 
 
 # Step 11: Graph API Permissions
@@ -356,13 +357,13 @@ def graph_permissions(credential, principal_id):
     for name in PERMISSIONS:
         app_role_id = graph_roles[name]
         if app_role_id in current_perms:
-            print(f"Permission {name} already granted")
+            show(f"Permission {name} already granted")
             continue
         perm_assignment = {"principalId": principal_id, "resourceId": graph_resource_id, "appRoleId": app_role_id}
         perm_resp = requests.post(f"{GRAPH}/servicePrincipals/{principal_id}/appRoleAssignments", headers=h, json=perm_assignment)
         perm_resp.raise_for_status()
-        print(f"Permission {name} granted")
-    print("Permissions assigned")
+        show(f"Permission {name} granted")
+    show("Permissions assigned")
 
 # Step 12: Enable passkeys
 def enable_passkeys(entra_credential):
@@ -372,7 +373,7 @@ def enable_passkeys(entra_credential):
     r = requests.get(GRAPH + FIDO2_PATH, headers=h)
     r.raise_for_status()
     cur = r.json()
-    print("Current passkey config fetched")
+    show("Current passkey config fetched")
     body = {
         "@odata.type": "#microsoft.graph.fido2AuthenticationMethodConfiguration",
         "state": "enabled",
@@ -396,10 +397,10 @@ def enable_passkeys(entra_credential):
 
     r = requests.patch(GRAPH+FIDO2_PATH, headers = h, json=body)
     r.raise_for_status()
-    print("Passkeys enabled")
+    show("Passkeys enabled")
 
 def test_function(app_mgmt_client, app_url, app_name):
-    print("Waiting for app to start")
+    show("Waiting for app to start")
     keys = app_mgmt_client.web_apps.list_host_keys(RESOURCE_GROUP_NAME, app_name)
     key = keys.function_keys["default"]
     retry = 20
@@ -408,7 +409,7 @@ def test_function(app_mgmt_client, app_url, app_name):
         try:
             resp = requests.get(f"{app_url}/alive", headers={"x-functions-key": key})
             resp.raise_for_status()
-            print("Function alive")
+            show("Function alive")
             return
         except Exception as e:
             time.sleep(delay)
@@ -416,13 +417,16 @@ def test_function(app_mgmt_client, app_url, app_name):
 
 
 # Full chain
-def deploy_connector():
+def deploy_connector(subscription_client, suffix, _credential, _entra_credential, _subscription_id, _azure_tenant, _entra_tenant):
     global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
-    credential, subscription_id, subscription_client, suffix, azure_tenant = login()
-    entra_credential, entra_tenant = login_entra()
+    credential = _credential
+    entra_credential = _entra_credential
+    subscription_id = _subscription_id
+    azure_tenant = _azure_tenant
+    entra_tenant = _entra_tenant
     cross_tenant_deployment = azure_tenant!=entra_tenant
     if cross_tenant_deployment:
-        print("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
+        show("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
     location = get_location(subscription_id, subscription_client)
     create_rg(credential, subscription_id, location)
     storage_string = create_storage_account(credential, subscription_id, suffix, location)
@@ -441,9 +445,7 @@ def deploy_connector():
     deploy_app(app_name, app_mgmt_client)
     test_function(app_mgmt_client, app_url, app_name)
 
-
 # Rollback
-
 def rollback_entra(entra_credential):
     token = entra_credential.get_token(f"{GRAPH_BASE}/Application.ReadWrite.All").token
     headers = {"Authorization": f"Bearer {token}"}
@@ -459,49 +461,86 @@ def rollback_entra(entra_credential):
         name = app["displayName"]
         resp = requests.delete(f"{GRAPH}/applications/{app_id}", headers=headers)
         resp.raise_for_status()
-        print(f"Deleted {name} from Entra")
+        show(f"Deleted {name} from Entra")
 
-
-def rollback():
-    global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
-    if not credential:
-        credential, subscription_id, _, _, azure_tenant = login()
-    if not entra_credential:
-        entra_credential, entra_tenant = login_entra()
-    if azure_tenant != entra_tenant:
-        print("Cross tenant deployment was used")
-        try:
-            rollback_entra(entra_credential)
-            print("Entra rollback completed")  
-        except Exception as e:
-            print(e)
+def rollback_azure(credential, subscription_id):
     try:
         resource_client = ResourceManagementClient(credential, subscription_id)
         poller = resource_client.resource_groups.begin_delete(RESOURCE_GROUP_NAME)
-        print(f"Azure Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
+        show(f"Azure Rollback started: Deleting RG {RESOURCE_GROUP_NAME}")
         poller.result()
-        print("Azure rollback completed")
+        show("Azure rollback completed")
     except Exception as e:
-        print(e)
-    print("Rollback completed")
-    print("Passkeys policy was not reverted")
+        show(str(e))
 
-def main():
+def init_credentials():
     global credential, entra_credential
     credential = None
     entra_credential = None
+
+def login_required_for_rollback():
+    global credential, entra_credential, subscription_id, azure_tenant, entra_tenant
+    if not credential and not entra_credential:
+        return None
+    return credential, entra_credential, subscription_id, azure_tenant, entra_tenant
+
+def perform_rollback(credential, entra_credential, subscription_id, azure_tenant, entra_tenant):
+    if azure_tenant != entra_tenant:
+        show("Cross tenant deployment was used")
+        try:
+            rollback_entra(entra_credential)
+            show("Entra rollback completed")  
+        except Exception as e:
+            show(str(e))
+    rollback_azure(credential, subscription_id)
+    show("Rollback completed")
+    show("Passkeys policy was not reverted")
+
+
+# CLI
+### Utils
+def enable_cli():
+    global show, choose_menu
+    show = show_cli
+    choose_menu = choose_menu_cli
+
+def show_cli(s):
+    print(s)
+
+def choose_menu_cli(options, title):
+    _, index = pick(options, title, indicator="=>", default_index=0)
+    return index
+
+# CLI Logic
+def deploy_connector_seperate_login():
+    credential, subscription_id, subscription_client, suffix, azure_tenant = login()
+    entra_credential, entra_tenant = login_entra()
+    deploy_connector(subscription_client, suffix, credential, entra_credential, subscription_id, azure_tenant, entra_tenant)
+
+def rollback():
+    params = login_required_for_rollback()
+    if params is None:
+        credential, subscription_id, _, _, azure_tenant = login()
+        entra_credential, entra_tenant = login_entra()
+    else:
+        credential, entra_credential, subscription_id, azure_tenant, entra_tenant = params
+    perform_rollback(credential, entra_credential, subscription_id, azure_tenant, entra_tenant)
+
+def main():
+    init_credentials()
+    enable_cli()
     if "--deploy" in sys.argv and "--rollback" in sys.argv:
         raise ValueError("Cannot deploy and rollback together")
     if "--deploy" not in sys.argv and "--rollback" not in sys.argv:
-        print("Use --deploy or --rollback for deploying Nitrokey Connector or rolling back a failed process")
+        show("Use --deploy or --rollback for deploying Nitrokey Connector or rolling back a failed process")
     if "--rollback" in sys.argv:
         rollback()
     if "--deploy" in sys.argv:
         try:
-            deploy_connector()
+            deploy_connector_seperate_login()
         except Exception as e:
-            print(f"Deployment failed: {e}")
-            _, index = pick(["No", "Yes"], "Nitrokey Connector deployment failed. Rollback?", indicator="=>", default_index=0)
+            show(f"Deployment failed: {e}")
+            index = choose_menu(["No", "Yes"], "Nitrokey Connector deployment failed. Rollback?")
             if index == 1:
                 rollback()
 
