@@ -1,6 +1,7 @@
 """Nitrokey Connector App — desktop client. Optional logo.svg beside this file."""
 import csv
 import hashlib
+import os
 import queue
 import threading
 import webbrowser
@@ -8,10 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
-import tkinter as tk
-from tkinter import ttk, messagebox, filedialog, simpledialog
 import requests
-import tksvg
 from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.resource import SubscriptionClient
 from azure.mgmt.web import WebSiteManagementClient
@@ -118,153 +116,6 @@ def sortkey(v,field):
         except ValueError: return (1,str(v))
     return (0,display(v).casefold())
 
-class Grid(ttk.Frame):
-    """Native Tk table with cell editors and stable row identities."""
-    def __init__(self,parent,rows,fields,editable=False,changed=lambda:None):
-        super().__init__(parent); self.rows=rows; self.fields=fields; self.editable=editable; self.changed=changed; self.visible=[]; self.sort=None; self.query=''; self.editor=None
-        self.tree=ttk.Treeview(self,columns=fields,show='headings',selectmode='extended')
-        self.tree.grid(row=1,column=0,sticky='nsew'); self.rowconfigure(1,weight=1); self.columnconfigure(0,weight=1)
-        sy=ttk.Scrollbar(self,orient='vertical',command=self.tree.yview); sy.grid(row=1,column=1,sticky='ns')
-        sx=ttk.Scrollbar(self,orient='horizontal',command=self.tree.xview); sx.grid(row=2,column=0,sticky='ew')
-        self.tree.configure(yscrollcommand=sy.set,xscrollcommand=sx.set)
-        self.header_controls=[]
-        labels=dict(zip(HEADERS,['Select','User principal','Display name','Shipping address','Device']))
-        for f in fields:
-            self.tree.heading(f,text=labels.get(f,f),command=lambda f=f:self.sort_by(f))
-            self.tree.column(f,width=65 if f=='selected' else 260 if f=='shippingAddress' else 190,minwidth=55,stretch=False)
-        self.tree.bind('<ButtonRelease-1>',self.click); self.tree.bind('<Button-3>',self.context_menu); self.tree.bind('<Control-Button-1>',self.context_menu) if self.tk.call('tk','windowingsystem')=='aqua' else None; self.tree.bind('<Control-c>',self.copy); self.tree.bind('<Control-v>',self.paste); self.tree.bind('<Return>',self.keyboard_edit)
-        if editable:
-            self.header=ttk.Frame(self,height=32); self.header.grid(row=0,column=0,sticky='ew'); self.header.grid_propagate(False)
-            self.allvar=tk.BooleanVar(); self.allbox=ttk.Checkbutton(self.header,variable=self.allvar,command=self.toggle_all)
-            self.addressvar=tk.StringVar(value='Bulk shipping address')
-            self.address_placeholder=True
-            address=ttk.Entry(self.header,textvariable=self.addressvar,foreground='gray')
-            def address_focus_in(event):
-                if self.address_placeholder:
-                    self.addressvar.set(''); self.address_placeholder=False
-                    address.configure(foreground='')
-            def address_focus_out(event):
-                if not self.addressvar.get():
-                    self.address_placeholder=True; self.addressvar.set('Bulk shipping address')
-                    address.configure(foreground='gray')
-            def address_apply(event):
-                if not self.address_placeholder:
-                    self.apply_bulk('shippingAddress',self.addressvar.get())
-                return 'break'
-            address.bind('<FocusIn>',address_focus_in)
-            address.bind('<FocusOut>',address_focus_out)
-            address.bind('<Return>',address_apply)
-            self.devicevar=tk.StringVar(value='Bulk device'); device=ttk.Combobox(self.header,textvariable=self.devicevar,values=OPTIONS,state='readonly'); device.bind('<<ComboboxSelected>>',lambda e:self.apply_bulk('device',self.devicevar.get()))
-            self.header_controls=[('selected',self.allbox),('shippingAddress',address),('device',device)]
-            self.tree.configure(xscrollcommand=lambda a,b:(sx.set(a,b),self.align_header()),yscrollcommand=lambda a,b:(sy.set(a,b),self.reposition_editor()))
-            self.tree.bind('<Configure>',lambda e:self.align_header(),add='+'); self.tree.bind('<ButtonRelease-1>',lambda e:self.align_header(),add='+')
-            self.header.bind('<Configure>',lambda e:self.align_header())
-        self.render()
-    def align_header(self):
-        if not self.header_controls:return
-        widths=[self.tree.column(f,'width') for f in self.fields]; offset=round(self.tree.xview()[0]*sum(widths))
-        for f,w in self.header_controls:
-            j=self.fields.index(f); x=sum(widths[:j])-offset
-            w.place(x=x+2,y=3,width=max(1,widths[j]-4),height=26)
-        self.reposition_editor()
-    def toggle_all(self):
-        self.finish_editor()
-        for i in self.visible:self.rows[i]['selected']=self.allvar.get()
-        self.changed(); self.render()
-    def apply_bulk(self,f,value):
-        self.finish_editor(); targets=[self.rows[i] for i in self.visible if self.rows[i]['selected']]
-        if not targets:messagebox.showwarning(TITLE,'Tick at least one visible user first.',parent=self);return
-        for r in targets:r[f]=value
-        self.changed(); self.render()
-    def render(self):
-        self.finish_editor()
-        self.tree.delete(*self.tree.get_children()); q=self.query.casefold()
-        self.visible=[i for i,r in enumerate(self.rows) if not q or any(q in display(v).casefold() for v in r.values())]
-        if self.sort:
-            f,reverse=self.sort; self.visible.sort(key=lambda i:sortkey(self.rows[i].get(f),f),reverse=reverse)
-        for i in self.visible:
-            r=self.rows[i]
-            vals=[('☑' if r.get(f) else '☐') if f=='selected' else display(r.get(f)).replace('\r\n',' ').replace('\r',' ').replace('\n',' ') for f in self.fields]
-            self.tree.insert('', 'end',iid=str(i),values=vals)
-        if self.editable:self.allvar.set(bool(self.visible) and all(self.rows[i]['selected'] for i in self.visible))
-    def filter(self,q): self.query=q; self.render()
-    def sort_by(self,f): self.sort=(f,not self.sort[1] if self.sort and self.sort[0]==f else False); self.render()
-    def cell(self,e):
-        i=self.tree.identify_row(e.y); c=self.tree.identify_column(e.x)
-        return (int(i),self.fields[int(c[1:])-1]) if i and c and c!='#0' else (None,None)
-    def click(self,e):
-        i,f=self.cell(e)
-        if i is None:return
-        if 'disabled' in self.tree.state():return
-        if self.editable and f=='selected': self.rows[i][f]=not self.rows[i][f]; self.changed(); self.render()
-        elif self.editable and f in ('shippingAddress','device'): self.edit_cell(i,f)
-        elif not self.editable:
-            v=display(self.rows[i].get(f)); u=urlsplit(v)
-            if u.scheme in ('http','https') and u.hostname: webbrowser.open(v)
-    def context_menu(self,e):
-        i,f=self.cell(e)
-        if i is None or 'disabled' in self.tree.state():return 'break'
-        self.finish_editor()
-        if str(i) not in self.tree.selection():self.tree.selection_set(str(i))
-        self.tree.focus(str(i))
-        menu=tk.Menu(self.tree,tearoff=False)
-        menu.add_command(label='Copy field',command=lambda:self.copy_field(i,f))
-        menu.add_command(label='Copy selected rows',command=self.copy)
-        try:menu.tk_popup(e.x_root,e.y_root)
-        finally:menu.grab_release()
-        return 'break'
-    def copy_field(self,i,f):
-        self.clipboard_clear(); self.clipboard_append(display(self.rows[i].get(f)))
-    def keyboard_edit(self,e):
-        if self.editable and self.tree.focus(): self.edit_cell(int(self.tree.focus()),'shippingAddress')
-    def edit_cell(self,i,f):
-        if 'disabled' in self.tree.state():return
-        if not self.editable:return
-        if f not in ('shippingAddress','device'):return
-        self.finish_editor()
-        self.tree.see(str(i)); self.tree.update_idletasks()
-        self.edit_target=(i,f)
-        if f=='shippingAddress':
-            w=tk.Text(self.tree,wrap='word',height=3,undo=True); w.insert('1.0',self.rows[i][f]); w.bind('<Return>',lambda e:(self.finish_editor(), 'break')[1]); w.bind('<Shift-Return>',lambda e:None)
-        else:
-            self.edit_var=tk.StringVar(value=self.rows[i][f]); w=ttk.Combobox(self.tree,textvariable=self.edit_var,values=OPTIONS,state='readonly'); w.bind('<<ComboboxSelected>>',lambda e:self.finish_editor())
-        self.editor=w; w.bind('<Escape>',lambda e:self.finish_editor(False)); w.bind('<FocusOut>',lambda e:self.after_idle(self.check_editor_focus)); self.reposition_editor(); w.focus_set()
-    def check_editor_focus(self):
-        if not self.editor:return
-        try:
-            focus=self.tk.call('focus')
-            if str(focus).startswith(str(self.editor)):return
-        except tk.TclError:return
-        self.finish_editor()
-    def reposition_editor(self):
-        if not self.editor:return
-        i,f=self.edit_target; box=self.tree.bbox(str(i),f)
-        if not box:self.finish_editor();return
-        x,y,w,h=box
-        self.editor.place(x=x,y=y,width=w,height=max(h,65) if f=='shippingAddress' else h)
-    def finish_editor(self,save=True):
-        if not self.editor:return
-        w=self.editor; i,f=self.edit_target; self.editor=None
-        if save:
-            value=w.get('1.0','end-1c') if f=='shippingAddress' else self.edit_var.get()
-            if value!=self.rows[i][f]:
-                self.rows[i][f]=value; self.changed()
-                if self.tree.exists(str(i)):self.tree.set(str(i),f,display(value).replace('\r\n',' ').replace('\r',' ').replace('\n',' '))
-        w.destroy()
-    def copy(self,e=None):
-        import io
-        s=io.StringIO(); w=csv.writer(s,delimiter='\t'); w.writerows([[display(self.rows[int(i)].get(f)) for f in self.fields] for i in self.tree.selection()]); self.clipboard_clear(); self.clipboard_append(s.getvalue()); return 'break'
-    def paste(self,e=None):
-        if not self.editable or 'disabled' in self.tree.state():return 'break'
-        ids=self.tree.selection()
-        if not ids:return 'break'
-        try: value=self.clipboard_get()
-        except tk.TclError:return 'break'
-        if messagebox.askyesno('Paste address','Paste clipboard as shipping address for selected table rows?',parent=self):
-            for i in ids:self.rows[int(i)]['shippingAddress']=value
-            self.changed(); self.render()
-        return 'break'
-
 AZURE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
 <path d="M12 2H20L11 30H1Z" fill="#0078d4"/>
 <path d="M20 2L31 30H15L20 22H25Z" fill="#1490df"/>
@@ -284,195 +135,351 @@ PLACEHOLDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="128" height=
 </g></svg>"""
 
 
-def load_svg_logo(path, size, master):
-    """Load a square SVG directly through TkSVG."""
-    return tksvg.SvgImage(master=master, file=str(path),
-                          format=f"svg -scaletowidth {size}")
+from PySide6 import QtCore as C, QtGui as G, QtWidgets as W, QtSvg
+Qt=C.Qt
 
+class ArrowComboBox(W.QComboBox):
+    """Keep a visible dropdown indicator under the custom Qt stylesheet."""
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = W.QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        rect = self.style().subControlRect(W.QStyle.ComplexControl.CC_ComboBox, opt, W.QStyle.SubControl.SC_ComboBoxArrow, self)
+        center = rect.center()
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        group = G.QPalette.ColorGroup.Active if self.isEnabled() else G.QPalette.ColorGroup.Disabled
+        painter.setBrush(self.palette().color(group, G.QPalette.ColorRole.ButtonText))
+        painter.drawPolygon(G.QPolygonF([C.QPointF(center.x()-4, center.y()-2), C.QPointF(center.x()+4, center.y()-2), C.QPointF(center.x(), center.y()+3)]))
+        painter.end()
 
-def embedded_svg(data, size, master):
-    return tksvg.SvgImage(master=master, data=data,
-                          format=f"svg -scaletowidth {size}")
+def icon_svg(source,size):
+    renderer=QtSvg.QSvgRenderer(C.QByteArray(source.encode() if isinstance(source,str) else source))
+    if not renderer.isValid(): return G.QIcon()
+    pix=G.QPixmap(size,size); pix.fill(Qt.GlobalColor.transparent)
+    painter=G.QPainter(pix); renderer.render(painter); painter.end()
+    return G.QIcon(pix)
 
-class App:
-    def __init__(self,root):
-        self.root=root; root.title(TITLE); root.geometry('1200x800'); root.minsize(780,520); self.api=None; self.busy=False; self.dirty=False; self.queue=queue.Queue(); self.page=''; self.images={}
-        try:
-            self.images.update({size: load_svg_logo(Path(__file__).with_name('logo.svg'), size, root) for size in (40,128)})
-        except (OSError, ValueError, RuntimeError, tk.TclError):
-            self.images.update({size: embedded_svg(PLACEHOLDER_SVG, size, root) for size in (40,128)})
-        root.iconphoto(True,self.images[40])
-        self.images['azure'] = embedded_svg(AZURE_SVG, 32, root)
-        self.images['key'] = embedded_svg(KEY_SVG, 32, root)
-        self.shell=ttk.Frame(root,padding=20); self.shell.pack(fill='both',expand=True); self.status=tk.StringVar(); ttk.Label(root,textvariable=self.status,padding=8).pack(side='bottom',fill='x'); self.progress=ttk.Progressbar(root,mode='indeterminate'); root.protocol('WM_DELETE_WINDOW',self.close); root.after(80,self.poll); self.welcome()
-    def close(self):
-        if self.busy: messagebox.showwarning(TITLE,'Please wait for the current operation to finish.'); return
-        if self.dirty and not messagebox.askyesno(TITLE,'Discard unsaved order data?'):return
-        self.root.destroy()
-    def screen(self,page,title=None):
-        self.page=page
-        for w in self.shell.winfo_children():w.destroy()
-        self.status.set('Connected' if self.api else '')
-        if title:
-            h=ttk.Frame(self.shell); h.pack(fill='x',pady=(0,15)); ttk.Label(h,image=self.images[40]).pack(side='left'); ttk.Label(h,text=TITLE,font=('TkDefaultFont',16,'bold')).pack(side='left',padx=10); ttk.Label(h,text=title,font=('TkDefaultFont',14)).pack(side='right')
-        self.body=ttk.Frame(self.shell); self.body.pack(side='top',fill='both',expand=True)
-        self.footer=ttk.Frame(self.shell); self.footer.pack(side='bottom',fill='x',pady=(12,0),before=self.body)
-    def button(self,parent,text,cmd,**kw):
-        b=ttk.Button(parent,text=text,command=cmd,**kw); b.pack(side='left',padx=4,pady=4); return b
-    def nav(self,back=None,finish=None):
-        if back:self.button(self.footer,'Back',back)
-        if finish:ttk.Button(self.footer,text=finish[0],command=finish[1]).pack(side='right',padx=4)
-    def run(self,label,work,done,error=None):
-        if self.busy:return
-        self.busy=True; self.status.set(label); self.progress.pack(side='bottom',fill='x'); self.progress.start(12); self.disabled=[]
-        def walk(w):
-            for child in w.winfo_children():
-                if isinstance(child,(ttk.Button,ttk.Entry,ttk.Combobox,ttk.Treeview)):
-                    self.disabled.append((child,child.state())); child.state(['disabled'])
-                walk(child)
-        walk(self.shell)
-        def worker():
-            try:self.queue.put((done,work(),None,error))
-            except Exception as e:self.queue.put((done,None,e,error))
-        threading.Thread(target=worker,daemon=True).start()
-    def poll(self):
-        try:
-            done,value,exc,error=self.queue.get_nowait(); self.busy=False; self.progress.stop(); self.progress.pack_forget(); self.status.set('Connected' if self.api else '')
-            for w,state in self.disabled:
-                if w.winfo_exists():w.state(['!disabled'] if 'disabled' not in state else ['disabled'])
-            if exc:
-                if error:error(exc)
-                else:messagebox.showerror(TITLE,str(exc))
-            else:done(value)
-        except queue.Empty:pass
-        finally:self.root.after(80,self.poll)
+NAV_PATHS = {
+    'Home': '<path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>',
+    'New': '<path d="M3 3h2l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
+    'Orders': '<rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1"/><path d="M9 12h6M9 16h6"/>',
+}
+
+def nav_icon(name, color):
+    return icon_svg(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{NAV_PATHS[name]}</svg>', 32)
+
+class Model(C.QAbstractTableModel):
+    changed=C.Signal()
+    def __init__(self,rows,fields,editable=False):
+        super().__init__(); self.rows=rows; self.fields=fields; self.editable=editable
+    def rowCount(self,parent=C.QModelIndex()): return 0 if parent.isValid() else len(self.rows)
+    def columnCount(self,parent=C.QModelIndex()): return 0 if parent.isValid() else len(self.fields)
+    def headerData(self,i,o,role=Qt.ItemDataRole.DisplayRole):
+        if role==Qt.ItemDataRole.DisplayRole and o==Qt.Orientation.Horizontal:
+            return dict(zip(HEADERS,['Select','User principal','Display name','Shipping address','Device'])).get(self.fields[i],self.fields[i])
+    def data(self,i,role=Qt.ItemDataRole.DisplayRole):
+        if not i.isValid(): return None
+        f=self.fields[i.column()]; v=self.rows[i.row()].get(f)
+        if role==Qt.ItemDataRole.CheckStateRole and f=='selected': return Qt.CheckState.Checked if v else Qt.CheckState.Unchecked
+        if role==Qt.ItemDataRole.DisplayRole: return '' if f=='selected' else ' '.join(display(v).splitlines())
+        if role in (Qt.ItemDataRole.EditRole,Qt.ItemDataRole.UserRole,Qt.ItemDataRole.ToolTipRole): return display(v)
+        if role==Qt.ItemDataRole.ForegroundRole and not self.editable and display(v).startswith(('https://','http://')): return G.QBrush(G.QColor('#328bd5'))
+    def flags(self,i):
+        flags=super().flags(i)
+        if self.editable and i.isValid():
+            f=self.fields[i.column()]
+            if f=='selected': flags|=Qt.ItemFlag.ItemIsUserCheckable
+            elif f in ('shippingAddress','device'): flags|=Qt.ItemFlag.ItemIsEditable
+        return flags
+    def setData(self,i,v,role=Qt.ItemDataRole.EditRole):
+        if not self.editable or not i.isValid(): return False
+        f=self.fields[i.column()]
+        if f=='selected' and role==Qt.ItemDataRole.CheckStateRole: v=v in (Qt.CheckState.Checked,Qt.CheckState.Checked.value)
+        elif role!=Qt.ItemDataRole.EditRole or f not in ('shippingAddress','device'): return False
+        if f=='device' and v not in OPTIONS:return False
+        self.rows[i.row()][f]=v; self.dataChanged.emit(i,i); self.changed.emit(); return True
+
+class Proxy(C.QSortFilterProxyModel):
+    def __init__(self): super().__init__(); self.query=''
+    def search(self,q): self.query=q.casefold(); self.invalidateFilter()
+    def filterAcceptsRow(self,r,p): return any(self.query in display(v).casefold() for v in self.sourceModel().rows[r].values())
+    def lessThan(self,a,b):
+        m=self.sourceModel(); f=m.fields[a.column()]; return sortkey(m.rows[a.row()].get(f),f)<sortkey(m.rows[b.row()].get(f),f)
+
+class DeviceDelegate(W.QStyledItemDelegate):
+    def createEditor(self,p,o,i):
+        e=ArrowComboBox(p); e.addItems(OPTIONS); e.activated.connect(lambda _:self.commitData.emit(e)); return e
+    def setEditorData(self,e,i): e.setCurrentText(i.data(Qt.ItemDataRole.EditRole))
+    def setModelData(self,e,m,i): m.setData(i,e.currentText())
+
+class AddressDelegate(W.QStyledItemDelegate):
+    def createEditor(self,p,o,i):
+        e=W.QPlainTextEdit(p); e.setTabChangesFocus(True); return e
+    def setEditorData(self,e,i): e.setPlainText(i.data(Qt.ItemDataRole.EditRole)); e.selectAll()
+    def setModelData(self,e,m,i): m.setData(i,e.toPlainText())
+    def eventFilter(self,e,event):
+        if event.type()==C.QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Return,Qt.Key.Key_Enter):
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:return False
+            self.commitData.emit(e); self.closeEditor.emit(e); return True
+        return super().eventFilter(e,event)
+    def updateEditorGeometry(self,e,o,i):
+        rect=C.QRect(o.rect); rect.setHeight(max(rect.height(),85)); e.setGeometry(rect)
+
+class Grid(W.QWidget):
+    def __init__(self,rows,fields,editable=False):
+        super().__init__(); self.model=Model(rows,fields,editable); self.proxy=Proxy(); self.proxy.setSourceModel(self.model)
+        self.table=W.QTableView(); self.table.setModel(self.proxy); self.table.setAlternatingRowColors(True); self.table.setSortingEnabled(True); self.table.setSelectionMode(W.QAbstractItemView.SelectionMode.ExtendedSelection); self.table.verticalHeader().hide(); self.table.horizontalHeader().setStretchLastSection(True); self.table.verticalHeader().setDefaultSectionSize(42); self.table.setShowGrid(False); self.table.horizontalHeader().setMinimumHeight(40); self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu); self.table.customContextMenuRequested.connect(self.context); self.table.clicked.connect(self.clicked)
+        G.QShortcut(G.QKeySequence.StandardKey.Copy,self.table,activated=self.copy_rows)
+        layout=W.QVBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(2)
+        for j,f in enumerate(fields): self.table.setColumnWidth(j,76 if f=='selected' else 320 if f in ('shippingAddress','userPrincipalName','userPrincipal') else 220 if f=='device' else 180)
+        if editable:
+            self.table.setEditTriggers(W.QAbstractItemView.EditTrigger.AllEditTriggers)
+            self.table.setItemDelegateForColumn(fields.index('device'),DeviceDelegate(self.table)); self.table.setItemDelegateForColumn(fields.index('shippingAddress'),AddressDelegate(self.table))
+            self.bulk=W.QWidget(); self.bulk.setFixedHeight(44); layout.addWidget(self.bulk)
+            self.check=W.QCheckBox(self.bulk); self.address=W.QLineEdit(self.bulk); self.address.setPlaceholderText('Bulk shipping address'); self.device=ArrowComboBox(self.bulk); self.device.addItems(['Bulk device',*OPTIONS]); self.check.clicked.connect(self.toggle); self.address.returnPressed.connect(lambda:self.apply('shippingAddress',self.address.text())); self.device.activated.connect(lambda i:self.apply('device',self.device.itemText(i)) if i else None)
+            h=self.table.horizontalHeader(); h.sectionResized.connect(self.align); h.geometriesChanged.connect(self.align); self.table.horizontalScrollBar().valueChanged.connect(self.align); self.model.changed.connect(self.sync); self.proxy.layoutChanged.connect(self.sync)
+            G.QShortcut(G.QKeySequence.StandardKey.Paste,self.table,activated=self.paste)
+        layout.addWidget(self.table); C.QTimer.singleShot(0,self.align)
+    def resizeEvent(self,e): super().resizeEvent(e); self.align()
+    def align(self,*_):
+        if not hasattr(self,'bulk'):return
+        h=self.table.horizontalHeader()
+        for f,w in [('selected',self.check),('shippingAddress',self.address),('device',self.device)]:
+            j=self.model.fields.index(f); w.setGeometry(h.sectionViewportPosition(j)+2,2,max(1,h.sectionSize(j)-4),36)
+    def visible(self): return [self.proxy.mapToSource(self.proxy.index(i,0)).row() for i in range(self.proxy.rowCount())]
+    def search(self,q): self.proxy.search(q); self.sync()
+    def sync(self):
+        if hasattr(self,'check'):
+            ids=self.visible(); self.check.setChecked(bool(ids) and all(self.model.rows[i]['selected'] for i in ids))
+    def toggle(self,v):
+        for i in self.visible(): self.model.setData(self.model.index(i,0),Qt.CheckState.Checked if v else Qt.CheckState.Unchecked,Qt.ItemDataRole.CheckStateRole)
+        self.sync()
+    def apply(self,f,v):
+        ids=[i for i in self.visible() if self.model.rows[i]['selected']]
+        for i in ids:self.model.setData(self.model.index(i,self.model.fields.index(f)),v)
+    def clicked(self,i):
+        if not self.model.editable:
+            v=i.data(Qt.ItemDataRole.UserRole) or ''; u=urlsplit(v)
+            if u.scheme in ('http','https') and u.hostname:G.QDesktopServices.openUrl(C.QUrl(v))
+    def context(self,p):
+        i=self.table.indexAt(p)
+        if not i.isValid():return
+        menu=W.QMenu(self); menu.addAction('Copy field',lambda:W.QApplication.clipboard().setText(i.data(Qt.ItemDataRole.UserRole) or '')); menu.addAction('Copy selected rows',self.copy_rows); menu.exec(self.table.viewport().mapToGlobal(p))
+    def copy_rows(self):
+        ids=sorted({i.row() for i in self.table.selectedIndexes()}); W.QApplication.clipboard().setText('\n'.join('\t'.join(self.proxy.index(r,c).data(Qt.ItemDataRole.UserRole) or '' for c in range(self.proxy.columnCount())) for r in ids))
+    def paste(self):
+        i=self.table.currentIndex()
+        if not i.isValid():return
+        for dr,line in enumerate(W.QApplication.clipboard().text().splitlines()):
+            for dc,v in enumerate(line.split('\t')):
+                j=self.proxy.index(i.row()+dr,i.column()+dc)
+                if j.isValid():self.proxy.setData(j,v)
+
+class Worker(C.QThread):
+    result=C.Signal(object); error=C.Signal(object)
+    def __init__(self,fn):super().__init__(); self.fn=fn
+    def run(self):
+        try:self.result.emit(self.fn())
+        except Exception as e:self.error.emit(e)
+
+class App(W.QMainWindow):
+    def __init__(self):
+        super().__init__(); self.setWindowTitle(TITLE); self.resize(1200,800); self.api=None; self.dirty=False; self.worker=None; self.page=''; self.connected=False
+        try: logo=Path(__file__).with_name('logo.svg').read_bytes()
+        except OSError:logo=PLACEHOLDER_SVG
+        self.logo=icon_svg(logo,128)
+        if self.logo.isNull():self.logo=icon_svg(PLACEHOLDER_SVG,128)
+        self.setWindowIcon(self.logo); self.settings=C.QSettings('Nitrokey','ConnectorApp'); self.theme=self.settings.value('appearance','System'); self.welcome()
+    def appearance(self,theme):
+        self.theme=theme; self.settings.setValue('appearance',theme); app=W.QApplication.instance(); dark=theme=='Dark' or (theme=='System' and app.styleHints().colorScheme()==Qt.ColorScheme.Dark)
+        # Palette from Nitrokey App 2 docs/style.md; connector-specific layout.
+        bg='#0d1117' if dark else '#f6f8fa'; panel='#161b22' if dark else '#ffffff'; fg='#c9d1d9' if dark else '#24292f'; border='#30363d' if dark else '#d0d7de'; alt=bg; muted='#8b949e' if dark else '#57606a'; hover='#21262d' if dark else '#eaeef2'; accent='#ff6b5b' if dark else '#c0392b'; selected='#3d1f1a' if dark else '#fce8e6'
+        focus='#768390' if dark else '#6e7781' 
+        pal=G.QPalette(); roles=G.QPalette.ColorRole
+        for role,col in [(roles.Window,bg),(roles.WindowText,fg),(roles.Base,panel),(roles.AlternateBase,alt),(roles.Text,fg),(roles.Button,panel),(roles.ButtonText,fg),(roles.Highlight,selected),(roles.HighlightedText,fg),(roles.ToolTipBase,panel),(roles.ToolTipText,fg),(roles.PlaceholderText,muted)]:pal.setColor(role,G.QColor(col))
+        app.setPalette(pal)
+        app.setStyleSheet(f"""
+            QWidget {{ color:{fg}; }}
+            QWidget#sidebar {{background:#161b22;border-right:1px solid #30363d;}}
+            QWidget#body {{background:{bg};}}
+            QLabel#subtitle, QLabel#muted {{color:{muted};}}
+            QToolButton#nav {{background:transparent;color:#cdd9e5;border:1px solid transparent;border-radius:8px;padding:6px;}}
+            QToolButton#nav:hover {{background:#30252a;border-color:#774039;}}
+            QToolButton#nav[active="true"] {{background:#3d1f1a;color:#ff6b5b;border-color:#a93226;}}
+            QPushButton {{min-height:22px;padding:8px 16px;border:1px solid {border};border-radius:6px;background:{panel};}}
+            QPushButton:hover {{background:{hover};}}
+            QPushButton:disabled {{color:{muted};}}
+            QPushButton[primary="true"] {{background:#c0392b;color:white;border:1px solid #c0392b;font-weight:600;}}
+            QPushButton[primary="true"]:hover {{background:#a93226;}}
+            QLineEdit,QComboBox,QPlainTextEdit {{padding:7px 10px;border:1px solid {border};border-radius:6px;background:{panel};selection-background-color:{selected};}}
+            QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus {{border-color:{focus};}}
+            QComboBox::drop-down {{border:0;width:24px;}}
+            QComboBox::down-arrow {{image:none;width:0;height:0;}}
+            QCheckBox::indicator {{width:18px;height:18px;}}
+            QPushButton[primary="true"]:pressed {{background:#922b21;}}
+            QComboBox QAbstractItemView {{background:{panel};border:1px solid {border};selection-background-color:{selected};}}
+            QHeaderView::section {{background:{panel};color:{muted};padding:10px;border:0;border-bottom:1px solid {border};font-weight:600;}}
+            QTableView {{background:{panel};alternate-background-color:{alt};border:1px solid {border};border-radius:6px;outline:0;selection-background-color:{selected};selection-color:{fg};}}
+            QTableView::item {{padding:8px;border:0;}}
+            QTableView::item:hover {{background:{hover};}}
+            QStatusBar {{background:{panel};color:{muted};border-top:1px solid {border};}}
+            QStatusBar::item {{border:0;}}
+            QSplitter::handle {{background:{border};height:3px;}}
+            QMenu {{background:{panel};border:1px solid {border};padding:5px;}}
+            QMenu::item {{padding:7px 20px;}}
+            QMenu::item:selected {{background:{selected};}}
+        """)
+        for name,button in getattr(self,'nav_buttons',[]):
+            button.setIcon(nav_icon(name,'#ff6b5b' if button.property('active') else '#cdd9e5'))
+    def button(self,text,fn,primary=False,icon=None):
+        b=W.QPushButton(text); b.clicked.connect(lambda checked=False:fn()); b.setProperty('primary',primary)
+        if icon:b.setIcon(icon); b.setIconSize(C.QSize(32,32))
+        return b
+    def screen(self,page,title):
+        self.page=page; root=W.QWidget(); self.setCentralWidget(root); outer=W.QHBoxLayout(root); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
+        side=W.QWidget(objectName='sidebar'); side.setFixedWidth(72); sl=W.QVBoxLayout(side); sl.setContentsMargins(8,16,8,12); sl.setSpacing(8)
+        logo=W.QLabel(); logo.setPixmap(self.logo.pixmap(48,48)); logo.setAlignment(Qt.AlignmentFlag.AlignCenter); sl.addWidget(logo); sl.addSpacing(18)
+        self.nav_buttons=[]
+        for label,fn,pages in [('Home',self.menu,('menu',)),('New',self.load_users,('new','confirm')),('Orders',self.load_orders,('orders',))]:
+            b=W.QToolButton(objectName='nav'); b.setText(label); b.setToolTip({'Home':'Home','New':'New order','Orders':'View orders'}[label]); b.setIconSize(C.QSize(30,30)); b.setFixedSize(56,56); b.setProperty('active',page in pages); b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly); b.setEnabled(self.connected and page!='result'); b.clicked.connect(lambda _,f=fn:self.navigate(f)); sl.addWidget(b); self.nav_buttons.append((label,b))
+        sl.addStretch(); outer.addWidget(side); main=W.QWidget(objectName='body'); outer.addWidget(main,1); layout=W.QVBoxLayout(main); layout.setContentsMargins(28,24,28,20); layout.setSpacing(16)
+        top=W.QHBoxLayout(); heading=W.QLabel(title); font=heading.font(); font.setPointSize(20); font.setWeight(G.QFont.Weight.DemiBold); heading.setFont(font); top.addWidget(heading); top.addStretch(); theme=ArrowComboBox(); theme.addItems(['System','Light','Dark']); theme.setMinimumWidth(116); theme.setCurrentText(self.theme); theme.currentTextChanged.connect(self.appearance); top.addWidget(theme); layout.addLayout(top)
+        subtitles={'manual':'Please request the Nitrokey Connector URL and Authentication token from your administrator','new':'Select users, enter shipping addresses and assign devices.','orders':'Track pending and completed device orders.','confirm':'Review the selected users before submitting your order.','menu':'Choose what you would like to do.'}
+        if page in subtitles: layout.addWidget(W.QLabel(subtitles[page],objectName='subtitle'))
+        self.body=W.QVBoxLayout(); self.body.setSpacing(12); layout.addLayout(self.body,1); self.notice=W.QLabel(); self.notice.setWordWrap(True); self.notice.hide(); layout.addWidget(self.notice); self.details=W.QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMaximumHeight(140); self.details.hide(); layout.addWidget(self.details); self.dismiss=self.button('Dismiss',lambda:(self.details.hide(),self.dismiss.hide(),self.notice.hide())); self.dismiss.hide(); layout.addWidget(self.dismiss); self.footer=W.QHBoxLayout(); layout.addLayout(self.footer); self.progress=W.QProgressBar(); self.progress.setRange(0,0); self.progress.hide(); layout.addWidget(self.progress); self.statusBar().showMessage('Connected · Odoo authenticated' if self.connected else 'Not connected'); self.appearance(self.theme)
+    def nav(self,back=None,next=None):
+        if back:self.footer.addWidget(self.button('Back',back))
+        self.footer.addStretch()
+        if next:self.footer.addWidget(self.button(next[0],next[1],True))
+    def show_text(self,title,text):self.notice.setText(title); self.notice.show(); self.details.setPlainText(str(text)); self.details.show(); self.dismiss.show()
+    def run(self,label,fn,done,error=None):
+        if self.worker and self.worker.isRunning():return
+        self.progress.show(); self.statusBar().showMessage(label); self.centralWidget().setEnabled(False); self.worker=Worker(fn)
+        def finish():self.worker.wait(); self.centralWidget().setEnabled(True); self.progress.hide(); self.statusBar().showMessage('Connected · Odoo authenticated' if self.connected else 'Not connected')
+        def ok(v):
+            finish()
+            try:done(v)
+            except Exception as e:self.show_text('Unexpected response',str(e))
+        def fail(e):finish(); (error or (lambda x:self.show_text('Operation failed',str(x))))(e)
+        self.worker.result.connect(ok); self.worker.error.connect(fail); self.worker.start()
+    def navigate(self,fn):
+        if self.dirty and not self.ask('Discard unsaved order data?'):return
+        self.dirty=False; fn()
+    def ask(self,text):return W.QMessageBox.question(self,TITLE,text)==W.QMessageBox.StandardButton.Yes
     def welcome(self):
-        self.api=None; self.screen('welcome'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.45,anchor='center'); ttk.Label(f,image=self.images[128]).pack(pady=15); ttk.Label(f,text=TITLE,font=('TkDefaultFont',24,'bold')).pack(pady=10); ttk.Label(f,text='Order, manage and track Nitrokey devices.').pack(pady=10)
-        ttk.Button(f,text='Login with token',image=self.images['key'],compound='left',command=self.manual,width=30).pack(pady=6); ttk.Button(f,text='Login with Azure',image=self.images['azure'],compound='left',command=self.azure,width=30).pack(pady=6); self.nav(finish=('Exit',self.close))
+        self.connected=False; self.api=None; self.screen('welcome','Welcome'); self.body.addStretch()
+        brand=W.QWidget(); brand_layout=W.QHBoxLayout(brand)
+        brand_layout.setContentsMargins(0,0,0,0); brand_layout.setSpacing(12)
+        logo=W.QLabel(); logo.setPixmap(self.logo.pixmap(76,76)); logo.setAlignment(Qt.AlignmentFlag.AlignCenter); brand_layout.addWidget(logo)
+        wordmark=W.QLabel(); wordmark.setTextFormat(Qt.TextFormat.RichText)
+        wordmark.setText('<span style="font-size:28pt; font-weight:800;">Nitrokey</span><span style="font-size:28pt; font-weight:700; color:#c80636;"> Connector App</span>')
+        wordmark.setAlignment(Qt.AlignmentFlag.AlignVCenter); brand_layout.addWidget(wordmark)
+        self.body.addWidget(brand,0,Qt.AlignmentFlag.AlignCenter)
+        label=W.QLabel('Order, manage and track Nitrokey devices.',objectName='subtitle'); label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.body.addWidget(label)
+        self.body.addSpacing(16)
+        for text,fn,svg in [('Login with token',self.manual,KEY_SVG),('Login with Azure',self.azure,AZURE_SVG)]:
+            b=self.button(text,fn,icon=icon_svg(svg,32)); b.setFixedWidth(300); self.body.addWidget(b,0,Qt.AlignmentFlag.AlignCenter)
+        self.body.addStretch(); self.nav(next=('Exit',self.close))
     def manual(self):
-        self.screen('manual','Function authentication'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.4,anchor='center'); url=tk.StringVar(); key=tk.StringVar()
-        for label,var,mask in [('Function URL',url,''),('Auth token (function key)',key,'*')]:ttk.Label(f,text=label).pack(anchor='w',pady=5); ttk.Entry(f,textvariable=var,show=mask,width=70).pack(pady=5)
-        self.nav(self.welcome,('Next',lambda:self.connect(url.get(),key.get())))
+        self.screen('manual','Login with token'); self.body.addStretch(); form=W.QFormLayout(); url=W.QLineEdit(); key=W.QLineEdit(); key.setEchoMode(W.QLineEdit.EchoMode.Password); url.setText(os.environ.get("NITROKEY_CONNECTOR_URL", "")); key.setText(os.environ.get("NITROKEY_CONNECTOR_TOKEN", "")); form.addRow('Nitrokey Connector URL',url); form.addRow('Authentication token',key); self.body.addLayout(form); self.body.addStretch(); self.nav(self.welcome,('Next',lambda:self.connect_api(url.text(),key.text())))
     def azure(self):
-        def err(e):
-            messagebox.showerror(TITLE,str(e))
-            if isinstance(e,MultipleApps):self.root.destroy()
-        self.run('Signing in to Azure…',login_with_azure,lambda v:self.connect(*v),err)
-    def connect(self,url,key):
+        def fail(e):
+            if isinstance(e,MultipleApps): W.QMessageBox.critical(self,TITLE,str(e)); self.close()
+            else:self.show_text('Azure login failed',str(e))
+        self.run('Signing in to Azure…',login_with_azure,lambda v:self.connect_api(*v),fail)
+    def connect_api(self,url,key):
         try:api=API(url,key)
-        except ValueError as e:messagebox.showerror(TITLE,str(e));return
+        except ValueError as e:self.show_text('Invalid credentials',str(e));return
         def work():
             if api.call('/alive').get('status')!='running':raise ApiError('Function App is not running.')
             state=api.call('/loggedin').get('loggedIn')
             if not isinstance(state,bool):raise ApiError('Invalid login state response.')
             return state
-        def done(state):self.api=api; self.menu() if state else self.odoo()
+        def done(state):self.api=api; self.connected=state; self.menu() if state else self.odoo()
         self.run('Checking connection…',work,done)
     def odoo(self):
-        self.screen('odoo','Odoo authentication'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.4,anchor='center'); ttk.Label(f,text='Enter the Odoo login token').pack(pady=10); token=tk.StringVar(); ttk.Entry(f,textvariable=token,show='*',width=65).pack()
+        self.screen('odoo','Odoo authentication'); self.body.addStretch(); token=W.QLineEdit(); token.setEchoMode(W.QLineEdit.EchoMode.Password); token.setPlaceholderText('Odoo login token'); self.body.addWidget(token); self.body.addStretch()
         def submit():
-            value=token.get(); token.set('')
-            if not value.strip():messagebox.showerror(TITLE,'Enter a token.');return
+            value=token.text(); token.clear()
+            if not value.strip():self.show_text('Authentication','Enter a token.');return
             def work():
                 self.api.call('/login','POST',data={'token':value})
                 if self.api.call('/loggedin').get('loggedIn') is not True:raise ApiError('Odoo login could not be verified.')
-            self.run('Authenticating Odoo…',work,lambda _:self.menu())
+            self.run('Authenticating Odoo…',work,lambda _:self.authenticated())
         self.nav(self.welcome,('Next',submit))
+    def authenticated(self):self.connected=True; self.menu()
     def menu(self):
-        self.dirty=False; self.screen('menu','Choose an operation'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.45,anchor='center')
-        for title,desc,cmd in [('New order','Create device orders for users.',self.load_users),('View orders','Browse pending and completed orders.',self.load_orders)]:
-            ttk.Button(f,text=title,command=cmd,width=42).pack(pady=(12,3)); ttk.Label(f,text=desc).pack()
-        self.nav(self.welcome,('Exit',self.close))
-    def refresh(self):
-        def done(v):
-            text='\n\n'.join(f'{k}: {len(v.get(k,[]))}\n'+'\n'.join(v.get(k,[])) for k in ('updated','notupdated','invalid','failed')); self.show_text('Refresh results',text,self.load_orders if self.page=='orders' else None)
-        self.run('Refreshing pending orders…',lambda:self.api.call('/refreshorder','POST'),done)
-    def show_text(self,title,text,on_close=None):
-        # Inline details panel; keep the current wizard page and its data intact.
-        if hasattr(self,'details') and self.details.winfo_exists():self.details.destroy()
-        self.details=ttk.LabelFrame(self.body,text=title,padding=8)
-        self.details.pack(side='bottom',fill='x',before=self.body.winfo_children()[0]) if len(self.body.winfo_children())>1 else self.details.pack(side='bottom',fill='x')
-        t=tk.Text(self.details,wrap='word',height=8); scroll=ttk.Scrollbar(self.details,command=t.yview)
-        t.configure(yscrollcommand=scroll.set); scroll.pack(side='right',fill='y'); t.pack(fill='both',expand=True); t.insert('1.0',text); t.configure(state='disabled')
-        def dismiss():
-            self.details.destroy()
-            if on_close:on_close()
-        ttk.Button(self.details,text='Dismiss',command=dismiss).pack(anchor='e',pady=4)
+        self.dirty=False; self.screen('menu','Choose an operation'); self.body.addStretch()
+        for text,fn,name in [('New order',self.load_users,'New'),('View orders',self.load_orders,'Orders')]:
+            b=self.button(text,fn,icon=nav_icon(name,'#c80636')); b.setFixedWidth(300); self.body.addWidget(b,0,Qt.AlignmentFlag.AlignCenter)
+        self.body.addStretch(); self.nav(self.welcome,('Exit',self.close))
     def load_users(self):
-        def done(users):
-            self.users=users; self.rows=[dict(zip(HEADERS,[False,u['userPrincipalName'],u['displayName'],'','Select'])) for u in users]; self.dirty=False; self.new_order()
+        def done(users):self.users=users; self.rows=[dict(zip(HEADERS,[False,u['userPrincipalName'],u['displayName'],'','Select'])) for u in users]; self.dirty=False; self.new_order()
         self.run('Loading users…',lambda:self.api.call('/users'),done)
-    def mark(self):self.dirty=True; self.count()
-    def count(self):
-        if hasattr(self,'countvar'):self.countvar.set(f'{sum(r["selected"] for r in self.rows)} selected / {len(self.rows)} users')
-    def new_order(self):
-        self.screen('new','New order'); bar=ttk.Frame(self.body); bar.pack(fill='x'); q=tk.StringVar(); self.order_search=q; ttk.Label(bar,text='Search:').pack(side='left'); ttk.Entry(bar,textvariable=q,width=30).pack(side='left',padx=5)
-        self.button(bar,'Import CSV',self.import_csv); self.button(bar,'Export CSV',lambda:self.export(self.grid))
-        ttk.Label(self.body,text='Click cells to edit. Enter saves address; Shift+Enter adds a line. Header checkbox selects visible users; header address (Enter) and device apply only to visible checked users.').pack(anchor='w',pady=5)
-        self.grid=Grid(self.body,self.rows,HEADERS,True,self.mark); self.grid.pack(fill='both',expand=True); q.trace_add('write',lambda *_:self.grid.filter(q.get())); self.countvar=tk.StringVar(); ttk.Label(self.body,textvariable=self.countvar).pack(anchor='w'); self.count(); self.nav(self.back_order,('Next',self.submit))
-    def back_order(self):
-        self.grid.finish_editor()
-        if not self.dirty or messagebox.askyesno(TITLE,'Discard unsaved order data?'):self.menu()
+    def searchbar(self,buttons=()):
+        bar=W.QHBoxLayout(); q=W.QLineEdit(); q.setPlaceholderText('Search…'); q.setClearButtonEnabled(True); bar.addWidget(q,1)
+        for text,fn in buttons:bar.addWidget(self.button(text,fn))
+        self.body.addLayout(bar); return q
+    def new_order(self,query='',sort=None):
+        self.screen('new','New order'); self.q=self.searchbar([('Import CSV',self.import_csv),('Export CSV',lambda:self.export(self.grid))]); self.grid=Grid(self.rows,HEADERS,True); self.body.addWidget(self.grid,1); count=W.QLabel(); self.body.addWidget(count)
+        def update():count.setText(f'{sum(r["selected"] for r in self.rows)} selected / {len(self.rows)} users')
+        def mark():self.dirty=True; update()
+        self.grid.model.changed.connect(mark); self.q.textChanged.connect(self.grid.search); self.q.setText(query); update()
+        if sort:self.grid.table.sortByColumn(*sort)
+        self.nav(lambda:self.navigate(self.menu),('Next',self.confirm))
     def import_csv(self):
-        self.grid.finish_editor()
-        path=filedialog.askopenfilename(filetypes=[('CSV files','*.csv'),('All files','*')]);
+        path,_=W.QFileDialog.getOpenFileName(self,'Import CSV','','CSV files (*.csv)')
         if not path:return
         try:rows=import_rows(path,self.users)
         except (OSError,ValueError,csv.Error) as e:self.show_text('CSV validation failed',str(e));return
-        if self.dirty and not messagebox.askyesno(TITLE,'Replace existing spreadsheet data?'):return
+        if self.dirty and not self.ask('Replace existing spreadsheet data?'):return
         self.rows=rows; self.dirty=True; self.new_order()
     def export(self,grid):
-        grid.finish_editor()
-        indices=grid.visible
-        if len(indices)!=len(grid.rows):
-            answer=messagebox.askyesnocancel('Export CSV','Export all rows?\nYes: all rows. No: visible rows only.')
-            if answer is None:return
-            if answer:indices=list(range(len(grid.rows)))
-        path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV files','*.csv')]);
+        ids=grid.visible()
+        if len(ids)!=len(grid.model.rows):
+            ans=W.QMessageBox.question(self,'Export CSV','Export all rows? Yes: all rows. No: visible only.',W.QMessageBox.StandardButton.Yes|W.QMessageBox.StandardButton.No|W.QMessageBox.StandardButton.Cancel)
+            if ans==W.QMessageBox.StandardButton.Cancel:return
+            if ans==W.QMessageBox.StandardButton.Yes:ids=list(range(len(grid.model.rows)))
+        path,_=W.QFileDialog.getSaveFileName(self,'Export CSV','','CSV files (*.csv)')
         if not path:return
+        if not path.lower().endswith('.csv'):path+='.csv'
         try:
             with open(path,'w',encoding='utf-8-sig',newline='') as f:
-                w=csv.writer(f); w.writerow(grid.fields); w.writerows([[display(grid.rows[i].get(k)) for k in grid.fields] for i in indices])
-        except OSError as e:messagebox.showerror(TITLE,str(e))
-    def submit(self):
-        self.grid.finish_editor()
+                w=csv.writer(f); w.writerow(grid.model.fields); w.writerows([[display(grid.model.rows[i].get(k)) for k in grid.model.fields] for i in ids])
+        except OSError as e:self.show_text('Export failed',str(e))
+    def confirm(self):
         try:data=payload(self.rows)
         except ValueError as e:self.show_text('Order validation',str(e));return
         from collections import Counter
-        counts=Counter(x['device'] for x in data['orders'])
-        summary='  |  '.join(f'{name}: {counts[code]}' for name,code in DEVICES.items() if counts[code])
-        selected=[{f:r[f] for f in HEADERS[1:]} for r in self.rows if r['selected']]
-        previous_query=self.grid.query; previous_sort=self.grid.sort
-        self.screen('confirm','Confirm order')
-        ttk.Label(self.body,text=f'Review your order — {len(selected)} selected users',font=('TkDefaultFont',14,'bold')).pack(anchor='w',pady=(0,5))
-        ttk.Label(self.body,text=summary).pack(anchor='w',pady=(0,8))
-        bar=ttk.Frame(self.body); bar.pack(fill='x',pady=(0,5))
-        q=tk.StringVar(); ttk.Label(bar,text='Search:').pack(side='left'); ttk.Entry(bar,textvariable=q,width=32).pack(side='left',padx=5)
-        visible_count=tk.StringVar()
-        ttk.Label(bar,textvariable=visible_count).pack(side='right')
-        review=Grid(self.body,selected,HEADERS[1:],editable=False); review.pack(fill='both',expand=True)
-        def filter_review(*_):
-            review.filter(q.get()); visible_count.set(f'{len(review.visible)} of {len(selected)} users shown')
-        q.trace_add('write',filter_review); filter_review()
-        ttk.Label(self.body,text='Read-only preview. Confirm order submits all users in this order, including rows hidden by search.').pack(anchor='w',pady=8)
-        def back():
-            self.new_order(); self.grid.sort=previous_sort; self.order_search.set(previous_query); self.grid.render()
-        self.nav(back,('Confirm order',lambda:self.send_order(data)))
+        counts=Counter(x['device'] for x in data['orders']); query=self.q.text(); h=self.grid.table.horizontalHeader(); sort=(h.sortIndicatorSection(),h.sortIndicatorOrder()); selected=[{f:r[f] for f in HEADERS[1:]} for r in self.rows if r['selected']]
+        self.screen('confirm','Confirm order'); self.body.addWidget(W.QLabel(f'{len(selected)} selected users · '+' | '.join(f'{n}: {counts[c]}' for n,c in DEVICES.items() if counts[c]))); q=self.searchbar(); grid=Grid(selected,HEADERS[1:]); self.body.addWidget(grid,1); q.textChanged.connect(grid.search); self.body.addWidget(W.QLabel('Read-only preview. All selected users will be submitted, including hidden rows.')); self.nav(lambda:self.new_order(query,sort),('Confirm order',lambda:self.send_order(data)))
     def send_order(self,data):
         def done(v):
-            if v.get('status')!='success':messagebox.showerror(TITLE,'Unexpected response. Verify orders before retrying.');return
-            self.dirty=False; self.screen('result','Order created'); ttk.Label(self.body,text='Order created successfully',font=('TkDefaultFont',22,'bold')).pack(pady=60); ttk.Label(self.body,text=f'{len(data["orders"])} devices ordered.').pack(); self.nav(finish=('Finish',self.close))
-        self.run('Submitting order…',lambda:self.api.call('/makeorder','POST',json=data),done,lambda e:messagebox.showerror('Order submission failed',f'{e}\n\nVerify existing orders before retrying; the outcome may be unknown.'))
+            if v.get('status')!='success':self.show_text('Unexpected response','Verify existing orders before retrying.');return
+            self.dirty=False; self.screen('result','Order created'); self.body.addWidget(W.QLabel(f'Order created successfully. {len(data["orders"])} devices ordered.')); self.body.addStretch(); self.nav(next=('Finish',self.close))
+        self.run('Submitting order…',lambda:self.api.call('/makeorder','POST',json=data),done,lambda e:self.show_text('Order submission failed',f'{e}\nVerify existing orders before retrying; outcome may be unknown.'))
     def load_orders(self):self.run('Loading orders…',self.api.orders,self.view_orders)
+    def refresh(self):
+        def done(v):
+            text='\n\n'.join(f'{k}: {len(v.get(k,[]))}\n'+'\n'.join(v.get(k,[])) for k in ('updated','notupdated','invalid','failed'))
+            def loaded(result):self.view_orders(result); self.show_text('Refresh results',text)
+            self.run('Reloading orders…',self.api.orders,loaded)
+        self.run('Refreshing orders…',lambda:self.api.call('/refreshorder','POST'),done)
     def view_orders(self,result):
-        groups,errors=result; self.screen('orders','View orders'); bar=ttk.Frame(self.body); bar.pack(fill='x'); q=tk.StringVar(); ttk.Label(bar,text='Search:').pack(side='left'); ttk.Entry(bar,textvariable=q,width=32).pack(side='left'); self.button(bar,'Reload',self.load_orders); self.button(bar,'Refresh order status',self.refresh)
-        pane=ttk.Panedwindow(self.body,orient='vertical'); pane.pack(fill='both',expand=True); grids=[]; fields=ORDER_FIELDS+sorted({k for rows in groups.values() for r in rows for k in r}-set(ORDER_FIELDS)); reverse={v:k for k,v in DEVICES.items()}
+        groups,errors=result; self.screen('orders','View orders'); q=self.searchbar([('Reload',self.load_orders),('Refresh order status',self.refresh)]); pane=W.QSplitter(Qt.Orientation.Vertical); self.body.addWidget(pane,1); grids=[]; fields=ORDER_FIELDS+sorted({k for rows in groups.values() for r in rows for k in r}-set(ORDER_FIELDS)); reverse={v:k for k,v in DEVICES.items()}
         for group in ('pending','completed'):
             rows=groups[group]
             for r in rows:r['device']=reverse.get(r.get('device'),r.get('device',''))
-            frame=ttk.Frame(pane); pane.add(frame,weight=1); h=ttk.Frame(frame); h.pack(fill='x'); ttk.Label(h,text=f'{group.title()} orders ({len(rows)} items)',font=('TkDefaultFont',12,'bold')).pack(side='left'); grid=Grid(frame,rows,fields); grids.append(grid); self.button(h,'Export CSV',lambda g=grid:self.export(g)); grid.pack(fill='both',expand=True)
-        q.trace_add('write',lambda *_:[g.filter(q.get()) for g in grids]); self.nav(self.menu,('Finish',self.close))
+            frame=W.QWidget(); l=W.QVBoxLayout(frame); l.setContentsMargins(0,0,0,0); bar=W.QHBoxLayout(); bar.addWidget(W.QLabel(f'{group.title()} orders ({len(rows)} items)')); bar.addStretch(); grid=Grid(rows,fields); grids.append(grid); bar.addWidget(self.button('Export CSV',lambda g=grid:self.export(g))); l.addLayout(bar); l.addWidget(grid); pane.addWidget(frame)
+        q.textChanged.connect(lambda s:[g.search(s) for g in grids]); self.nav(self.menu,('Finish',self.close))
         if errors:self.show_text('Some orders could not be loaded','\n'.join(errors))
+    def closeEvent(self,e):
+        if self.worker and self.worker.isRunning():e.ignore();return
+        if self.dirty and not self.ask('Discard unsaved order data?'):e.ignore();return
+        e.accept()
 
 if __name__=='__main__':
-    root=tk.Tk(); App(root); root.mainloop()
+    app=W.QApplication([]); app.setStyle('Fusion'); font=app.font(); font.setPointSize(11); app.setFont(font); window=App(); app.styleHints().colorSchemeChanged.connect(lambda _:window.appearance(window.theme) if window.theme=='System' else None); window.show(); app.exec()
