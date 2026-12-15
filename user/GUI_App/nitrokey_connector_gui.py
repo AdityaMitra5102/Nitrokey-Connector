@@ -35,7 +35,7 @@ def login_with_azure():
             for site in client.web_apps.list():
                 if 'functionapp' in (site.kind or '').lower() and name.lower() in site.name.lower():
                     matches.append((client, site))
-        if not matches: raise LookupError('No matching Nitrokey Function App found.')
+        if not matches: raise LookupError('Nitrokey Connector not found in this Azure tenant.')
         if len(matches)>1: raise MultipleApps('Multiple matching Function Apps:\n'+'\n'.join(s.name for _,s in matches))
         client, site = matches[0]
         keys = client.web_apps.list_host_keys(site.id.split('/')[4], site.name)
@@ -292,7 +292,7 @@ class App(W.QMainWindow):
         except OSError:logo=PLACEHOLDER_SVG
         self.logo=icon_svg(logo,128)
         if self.logo.isNull():self.logo=icon_svg(PLACEHOLDER_SVG,128)
-        self.setWindowIcon(self.logo); self.settings=C.QSettings('Nitrokey','ConnectorApp'); self.theme=self.settings.value('appearance','System'); self.welcome()
+        self.setWindowIcon(self.logo); self.init_status(); self.settings=C.QSettings('Nitrokey','ConnectorApp'); self.theme=self.settings.value('appearance','System'); self.welcome()
     def appearance(self,theme):
         self.theme=theme; self.settings.setValue('appearance',theme); app=W.QApplication.instance(); dark=theme=='Dark' or (theme=='System' and app.styleHints().colorScheme()==Qt.ColorScheme.Dark)
         # Palette from Nitrokey App 2 docs/style.md; connector-specific layout.
@@ -332,6 +332,7 @@ class App(W.QMainWindow):
             QMenu::item {{padding:7px 20px;}}
             QMenu::item:selected {{background:{selected};}}
         """)
+        self.paint_status()
         for name,button in getattr(self,'nav_buttons',[]):
             button.setIcon(nav_icon(name,'#ff6b5b' if button.property('active') else '#cdd9e5'))
     def button(self,text,fn,primary=False,icon=None):
@@ -349,16 +350,35 @@ class App(W.QMainWindow):
         top=W.QHBoxLayout(); heading=W.QLabel(title); font=heading.font(); font.setPointSize(20); font.setWeight(G.QFont.Weight.DemiBold); heading.setFont(font); top.addWidget(heading); top.addStretch(); theme=ArrowComboBox(); theme.addItems(['System','Light','Dark']); theme.setMinimumWidth(116); theme.setCurrentText(self.theme); theme.currentTextChanged.connect(self.appearance); top.addWidget(theme); layout.addLayout(top)
         subtitles={'manual':'Please request the Nitrokey Connector URL and Authentication token from your administrator','new':'Select users, enter shipping addresses and assign devices.','orders':'Track pending and completed device orders.','confirm':'Review the selected users before submitting your order.','menu':'Choose what you would like to do.'}
         if page in subtitles: layout.addWidget(W.QLabel(subtitles[page],objectName='subtitle'))
-        self.body=W.QVBoxLayout(); self.body.setSpacing(12); layout.addLayout(self.body,1); self.notice=W.QLabel(); self.notice.setWordWrap(True); self.notice.hide(); layout.addWidget(self.notice); self.details=W.QPlainTextEdit(); self.details.setReadOnly(True); self.details.setMaximumHeight(140); self.details.hide(); layout.addWidget(self.details); self.dismiss=self.button('Dismiss',lambda:(self.details.hide(),self.dismiss.hide(),self.notice.hide())); self.dismiss.hide(); layout.addWidget(self.dismiss); self.footer=W.QHBoxLayout(); layout.addLayout(self.footer); self.progress=W.QProgressBar(); self.progress.setRange(0,0); self.progress.hide(); layout.addWidget(self.progress); self.statusBar().showMessage('Connected · Odoo authenticated' if self.connected else 'Not connected'); self.appearance(self.theme)
+        self.body=W.QVBoxLayout(); self.body.setSpacing(12); layout.addLayout(self.body,1); self.footer=W.QHBoxLayout(); layout.addLayout(self.footer); self.progress=W.QProgressBar(); self.progress.setRange(0,0); self.progress.hide(); layout.addWidget(self.progress); self.normal_status(); self.appearance(self.theme)
+    def init_status(self):
+        bar=self.statusBar(); bar.setMinimumHeight(46); bar.setSizeGripEnabled(False)
+        container=W.QWidget(); layout=W.QHBoxLayout(container); layout.setContentsMargins(12,7,12,7); layout.setSpacing(9)
+        self.status_icon=W.QLabel(); self.status_icon.setFixedSize(22,22); layout.addWidget(self.status_icon,0,Qt.AlignmentFlag.AlignTop)
+        self.status_label=W.QLabel(); self.status_label.setTextFormat(Qt.TextFormat.PlainText); self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); self.status_label.setWordWrap(True); layout.addWidget(self.status_label,1)
+        bar.addWidget(container,1); self.status_error=False
+    def set_status(self,text,error=False):
+        self.status_error=error; self.status_label.setText(str(text)); self.status_label.setToolTip(str(text)); self.paint_status()
+    def paint_status(self):
+        dark=self.theme=='Dark' or (self.theme=='System' and W.QApplication.instance().styleHints().colorScheme()==Qt.ColorScheme.Dark)
+        color=('#ff6b5b' if dark else '#c80636') if self.status_error else ('#8b949e' if dark else '#57606a')
+        self.status_label.setStyleSheet(f'color:{color};')
+        self.status_icon.setVisible(self.status_error)
+        if self.status_error:
+            svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3L22 21H2Z" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round"/><path d="M12 9v5" stroke="{color}" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.5" r="1" fill="{color}"/></svg>'
+            self.status_icon.setPixmap(icon_svg(svg,22).pixmap(22,22))
+    def normal_status(self):
+        self.set_status('Connected · Odoo authenticated' if self.connected else 'Not connected')
+
     def nav(self,back=None,next=None):
         if back:self.footer.addWidget(self.button('Back',back))
         self.footer.addStretch()
         if next:self.footer.addWidget(self.button(next[0],next[1],True))
-    def show_text(self,title,text):self.notice.setText(title); self.notice.show(); self.details.setPlainText(str(text)); self.details.show(); self.dismiss.show()
+    def show_text(self,title,text):self.set_status(f'{title}: {text}',error=True)
     def run(self,label,fn,done,error=None):
         if self.worker and self.worker.isRunning():return
-        self.progress.show(); self.statusBar().showMessage(label); self.centralWidget().setEnabled(False); self.worker=Worker(fn)
-        def finish():self.worker.wait(); self.centralWidget().setEnabled(True); self.progress.hide(); self.statusBar().showMessage('Connected · Odoo authenticated' if self.connected else 'Not connected')
+        self.progress.show(); self.set_status(label); self.centralWidget().setEnabled(False); self.worker=Worker(fn)
+        def finish():self.worker.wait(); self.centralWidget().setEnabled(True); self.progress.hide(); self.normal_status()
         def ok(v):
             finish()
             try:done(v)
@@ -387,7 +407,8 @@ class App(W.QMainWindow):
         self.screen('manual','Login with token'); self.body.addStretch(); form=W.QFormLayout(); url=W.QLineEdit(); key=W.QLineEdit(); key.setEchoMode(W.QLineEdit.EchoMode.Password); url.setText(os.environ.get("NITROKEY_CONNECTOR_URL", "")); key.setText(os.environ.get("NITROKEY_CONNECTOR_TOKEN", "")); form.addRow('Nitrokey Connector URL',url); form.addRow('Authentication token',key); self.body.addLayout(form); self.body.addStretch(); self.nav(self.welcome,('Next',lambda:self.connect_api(url.text(),key.text())))
     def azure(self):
         def fail(e):
-            if isinstance(e,MultipleApps): W.QMessageBox.critical(self,TITLE,str(e)); self.close()
+            if isinstance(e,MultipleApps):
+                self.show_text('Azure login failed',str(e)); self.centralWidget().setEnabled(False); self.statusBar().setEnabled(True); self.status_label.setToolTip(str(e)+'\nClose the application to exit.')
             else:self.show_text('Azure login failed',str(e))
         self.run('Signing in to Azure…',login_with_azure,lambda v:self.connect_api(*v),fail)
     def connect_api(self,url,key):
@@ -465,7 +486,11 @@ class App(W.QMainWindow):
     def refresh(self):
         def done(v):
             text='\n\n'.join(f'{k}: {len(v.get(k,[]))}\n'+'\n'.join(v.get(k,[])) for k in ('updated','notupdated','invalid','failed'))
-            def loaded(result):self.view_orders(result); self.show_text('Refresh results',text)
+            def loaded(result):
+                self.view_orders(result)
+                summary='Refresh results: '+ ' · '.join(f'{k}: {len(v.get(k,[]))}' for k in ('updated','notupdated','invalid','failed'))
+                errors=result[1]; self.set_status(summary+(' | Some orders could not be loaded: '+ '; '.join(errors) if errors else ''),error=bool(errors or v.get('invalid') or v.get('failed')))
+                self.status_label.setToolTip(text+('\n'+ '\n'.join(errors) if errors else ''))
             self.run('Reloading orders…',self.api.orders,loaded)
         self.run('Refreshing orders…',lambda:self.api.call('/refreshorder','POST'),done)
     def view_orders(self,result):
