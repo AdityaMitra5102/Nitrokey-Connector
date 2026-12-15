@@ -317,7 +317,8 @@ def get_single_order():
     )
     if not current_order:
         return jsonify([]), 404
-    return jsonify(current_order)
+    cleaned = [{k: v for k, v in d.items() if not k.startswith("_")} for d in current_order]
+    return jsonify(cleaned)
 
 @app.route("/alive")
 def alive():

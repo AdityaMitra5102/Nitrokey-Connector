@@ -11,8 +11,7 @@ def find_function_app():
     record = credential.authenticate(scopes=["https://graph.microsoft.com/.default"])
     tenant_id = record.tenant_id
     print(f"Logged in with {record.username} at tenant {tenant_id}")
-        
-
+    
     matches = []
     for sub in SubscriptionClient(credential).subscriptions.list():
         client = WebSiteManagementClient(credential, sub.subscription_id)
@@ -33,7 +32,7 @@ def find_function_app():
 
     url = f"https://{site.default_host_name}"
     key = keys.function_keys["default"]   # host-level function key
-    return key, url
+    return url, key
 
 def test(key, url):
     r = requests.get(
@@ -44,7 +43,7 @@ def test(key, url):
     print("App is active")
 
 def main():
-    key, url = find_function_app()
+    url, key = find_function_app()
     if "--test" in sys.argv:
         test(key, url)
     else:
