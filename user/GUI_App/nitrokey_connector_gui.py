@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
 import requests
-from PIL import Image, ImageTk, ImageDraw
+import tksvg
 from azure.identity import InteractiveBrowserCredential
 from azure.mgmt.resource import SubscriptionClient
 from azure.mgmt.web import WebSiteManagementClient
@@ -184,7 +184,7 @@ class Grid(ttk.Frame):
             f,reverse=self.sort; self.visible.sort(key=lambda i:sortkey(self.rows[i].get(f),f),reverse=reverse)
         for i in self.visible:
             r=self.rows[i]
-            vals=[('☑' if r.get(f) else '☐') if f=='selected' else display(r.get(f)).replace('\n',' ↵ ') for f in self.fields]
+            vals=[('☑' if r.get(f) else '☐') if f=='selected' else display(r.get(f)).replace('\r\n',' ').replace('\r',' ').replace('\n',' ') for f in self.fields]
             self.tree.insert('', 'end',iid=str(i),values=vals)
         if self.editable:self.allvar.set(bool(self.visible) and all(self.rows[i]['selected'] for i in self.visible))
     def filter(self,q): self.query=q; self.render()
@@ -249,7 +249,7 @@ class Grid(ttk.Frame):
             value=w.get('1.0','end-1c') if f=='shippingAddress' else self.edit_var.get()
             if value!=self.rows[i][f]:
                 self.rows[i][f]=value; self.changed()
-                if self.tree.exists(str(i)):self.tree.set(str(i),f,display(value).replace('\n',' ↵ '))
+                if self.tree.exists(str(i)):self.tree.set(str(i),f,display(value).replace('\r\n',' ').replace('\r',' ').replace('\n',' '))
         w.destroy()
     def copy(self,e=None):
         import io
@@ -265,10 +265,33 @@ class Grid(ttk.Frame):
             self.changed(); self.render()
         return 'break'
 
+AZURE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<path d="M12 2H20L11 30H1Z" fill="#0078d4"/>
+<path d="M20 2L31 30H15L20 22H25Z" fill="#1490df"/>
+</svg>"""
+
+KEY_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128">
+<path d="M54 52L114 112L126 100L114 88L104 98L94 88L104 78L65 39Z" fill="#E6A51C" stroke="#A96B0B" stroke-width="3"/>
+<path d="M41 5A36 36 0 1 1 41 77A36 36 0 1 1 41 5Z M33 23A10 10 0 1 0 33 43A10 10 0 1 0 33 23Z" fill="#FFC83D" fill-rule="evenodd" stroke="#A96B0B" stroke-width="3"/>
+</svg>"""
+
+PLACEHOLDER_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<rect x="1" y="1" width="126" height="126" fill="#e4e7eb" stroke="#87909a" stroke-width="2"/>
+<g fill="none" stroke="#46515d" stroke-width="3" stroke-linejoin="round">
+<rect x="35" y="35" width="58" height="58" rx="4"/>
+<circle cx="51" cy="51" r="6"/>
+<path d="M35 80L54 62L67 75L79 60L93 75"/>
+</g></svg>"""
+
+
 def load_svg_logo(path, size, master):
     """Load a square SVG directly through TkSVG."""
-    import tksvg
     return tksvg.SvgImage(master=master, file=str(path),
+                          format=f"svg -scaletowidth {size}")
+
+
+def embedded_svg(data, size, master):
+    return tksvg.SvgImage(master=master, data=data,
                           format=f"svg -scaletowidth {size}")
 
 class App:
@@ -276,11 +299,11 @@ class App:
         self.root=root; root.title(TITLE); root.geometry('1200x800'); root.minsize(780,520); self.api=None; self.busy=False; self.dirty=False; self.queue=queue.Queue(); self.page=''; self.images={}
         try:
             self.images.update({size: load_svg_logo(Path(__file__).with_name('logo.svg'), size, root) for size in (40,128)})
-        except (ImportError, OSError, ValueError, RuntimeError, tk.TclError):
-            self.logo=Image.new('RGBA',(128,128),'#e4e7eb'); d=ImageDraw.Draw(self.logo); d.rectangle((1,1,126,126),outline='#87909a',width=2); d.text((42,57),'LOGO',fill='#46515d')
-            for size in (40,128):
-                im=self.logo.copy(); im.thumbnail((size,size),Image.Resampling.LANCZOS); self.images[size]=ImageTk.PhotoImage(im)
-        root.iconphoto(True,self.images[40]); az=Image.new('RGBA',(32,32)); d=ImageDraw.Draw(az); d.polygon([(12,2),(20,2),(11,30),(1,30)],fill='#0078d4'); d.polygon([(20,2),(31,30),(15,30),(20,22),(25,22)],fill='#1490df'); self.images['azure']=ImageTk.PhotoImage(az)
+        except (OSError, ValueError, RuntimeError, tk.TclError):
+            self.images.update({size: embedded_svg(PLACEHOLDER_SVG, size, root) for size in (40,128)})
+        root.iconphoto(True,self.images[40])
+        self.images['azure'] = embedded_svg(AZURE_SVG, 32, root)
+        self.images['key'] = embedded_svg(KEY_SVG, 32, root)
         self.shell=ttk.Frame(root,padding=20); self.shell.pack(fill='both',expand=True); self.status=tk.StringVar(); ttk.Label(root,textvariable=self.status,padding=8).pack(side='bottom',fill='x'); self.progress=ttk.Progressbar(root,mode='indeterminate'); root.protocol('WM_DELETE_WINDOW',self.close); root.after(80,self.poll); self.welcome()
     def close(self):
         if self.busy: messagebox.showwarning(TITLE,'Please wait for the current operation to finish.'); return
@@ -292,8 +315,8 @@ class App:
         self.status.set('Connected' if self.api else '')
         if title:
             h=ttk.Frame(self.shell); h.pack(fill='x',pady=(0,15)); ttk.Label(h,image=self.images[40]).pack(side='left'); ttk.Label(h,text=TITLE,font=('TkDefaultFont',16,'bold')).pack(side='left',padx=10); ttk.Label(h,text=title,font=('TkDefaultFont',14)).pack(side='right')
-        self.body=ttk.Frame(self.shell); self.body.pack(fill='both',expand=True)
-        self.footer=ttk.Frame(self.shell); self.footer.pack(fill='x',pady=(12,0))
+        self.body=ttk.Frame(self.shell); self.body.pack(side='top',fill='both',expand=True)
+        self.footer=ttk.Frame(self.shell); self.footer.pack(side='bottom',fill='x',pady=(12,0),before=self.body)
     def button(self,parent,text,cmd,**kw):
         b=ttk.Button(parent,text=text,command=cmd,**kw); b.pack(side='left',padx=4,pady=4); return b
     def nav(self,back=None,finish=None):
@@ -325,7 +348,7 @@ class App:
         finally:self.root.after(80,self.poll)
     def welcome(self):
         self.api=None; self.screen('welcome'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.45,anchor='center'); ttk.Label(f,image=self.images[128]).pack(pady=15); ttk.Label(f,text=TITLE,font=('TkDefaultFont',24,'bold')).pack(pady=10); ttk.Label(f,text='Order, manage and track Nitrokey devices.').pack(pady=10)
-        ttk.Button(f,text='Login with token',command=self.manual,width=30).pack(pady=6); ttk.Button(f,text='Login with Azure',image=self.images['azure'],compound='left',command=self.azure,width=30).pack(pady=6); self.nav(finish=('Exit',self.close))
+        ttk.Button(f,text='Login with token',image=self.images['key'],compound='left',command=self.manual,width=30).pack(pady=6); ttk.Button(f,text='Login with Azure',image=self.images['azure'],compound='left',command=self.azure,width=30).pack(pady=6); self.nav(finish=('Exit',self.close))
     def manual(self):
         self.screen('manual','Function authentication'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.4,anchor='center'); url=tk.StringVar(); key=tk.StringVar()
         for label,var,mask in [('Function URL',url,''),('Auth token (function key)',key,'*')]:ttk.Label(f,text=label).pack(anchor='w',pady=5); ttk.Entry(f,textvariable=var,show=mask,width=70).pack(pady=5)
@@ -357,7 +380,7 @@ class App:
         self.nav(self.welcome,('Next',submit))
     def menu(self):
         self.dirty=False; self.screen('menu','Choose an operation'); f=ttk.Frame(self.body); f.place(relx=.5,rely=.45,anchor='center')
-        for title,desc,cmd in [('New order','Create device orders for users.',self.load_users),('View orders','Browse pending and completed orders.',self.load_orders),('Refresh orders','Synchronize pending orders with Odoo.',self.refresh)]:
+        for title,desc,cmd in [('New order','Create device orders for users.',self.load_users),('View orders','Browse pending and completed orders.',self.load_orders)]:
             ttk.Button(f,text=title,command=cmd,width=42).pack(pady=(12,3)); ttk.Label(f,text=desc).pack()
         self.nav(self.welcome,('Exit',self.close))
     def refresh(self):
