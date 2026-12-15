@@ -23,8 +23,7 @@ def nightly_job(timer: func.TimerRequest):
         logging.error(f"Refresh failed {e}")
 
 DOC_DIR = Path(__file__).resolve().parent / "doc"
-
-
+@app.function_name(name="AAA_Documentation")
 @app.route(
     route="doc/{*path}",
     methods=["GET"],
@@ -40,13 +39,8 @@ def serve_docs(req: func.HttpRequest) -> func.HttpResponse:
     if not file_path.is_file():
         return func.HttpResponse("Not found", status_code=404)
 
-    mime_type = (
-        mimetypes.guess_type(str(file_path))[0]
-        or "application/octet-stream"
-    )
-
     return func.HttpResponse(
         body=file_path.read_bytes(),
-        mimetype=mime_type,
-        status_code=200,
+        mimetype=mimetypes.guess_type(str(file_path))[0]
+        or "application/octet-stream",
     )
