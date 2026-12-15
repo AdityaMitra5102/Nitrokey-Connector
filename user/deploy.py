@@ -485,7 +485,11 @@ def login_required_for_rollback():
     return credential, entra_credential, subscription_id, azure_tenant, entra_tenant
 
 def perform_rollback(credential, entra_credential, subscription_id, azure_tenant, entra_tenant):
-    if azure_tenant != entra_tenant:
+    cross_tenant = azure_tenant != entra_tenant
+    rollback_confirmation = choose_bool(f"This is a destructive activity. This will delete the {'Entra Application and ' if cross_tenant else ''}Azure Resource Group. Continue?")
+    if not rollback_confirmation:
+        return
+    if cross_tenant:
         show("Cross tenant deployment was used")
         try:
             rollback_entra(entra_credential)
@@ -496,53 +500,8 @@ def perform_rollback(credential, entra_credential, subscription_id, azure_tenant
     show("Rollback completed")
     show("Passkeys policy was not reverted")
 
-
-# CLI
-### Utils
-def enable_cli():
-    global show, choose_menu
-    show = show_cli
-    choose_menu = choose_menu_cli
-
-def show_cli(s):
-    print(s)
-
-def choose_menu_cli(options, title):
-    _, index = pick(options, title, indicator="=>", default_index=0)
-    return index
-
-# CLI Logic
-def deploy_connector_seperate_login():
-    credential, subscription_id, subscription_client, suffix, azure_tenant = login()
-    entra_credential, entra_tenant = login_entra()
-    deploy_connector(subscription_client, suffix, credential, entra_credential, subscription_id, azure_tenant, entra_tenant)
-
-def rollback():
-    params = login_required_for_rollback()
-    if params is None:
-        credential, subscription_id, _, _, azure_tenant = login()
-        entra_credential, entra_tenant = login_entra()
-    else:
-        credential, entra_credential, subscription_id, azure_tenant, entra_tenant = params
-    perform_rollback(credential, entra_credential, subscription_id, azure_tenant, entra_tenant)
-
-def main():
-    init_credentials()
-    enable_cli()
-    if "--deploy" in sys.argv and "--rollback" in sys.argv:
-        raise ValueError("Cannot deploy and rollback together")
-    if "--deploy" not in sys.argv and "--rollback" not in sys.argv:
-        show("Use --deploy or --rollback for deploying Nitrokey Connector or rolling back a failed process")
-    if "--rollback" in sys.argv:
-        rollback()
-    if "--deploy" in sys.argv:
-        try:
-            deploy_connector_seperate_login()
-        except Exception as e:
-            show(f"Deployment failed: {e}")
-            index = choose_menu(["No", "Yes"], "Nitrokey Connector deployment failed. Rollback?")
-            if index == 1:
-                rollback()
-
-if __name__ == '__main__':
-    main()
+def enable_ui(show_func, choose_menu_func, choose_bool_func):
+    global show, choose_menu, choose_bool
+    show = show_func
+    choose_menu = choose_menu_func
+    choose_bool = choose_bool_func
