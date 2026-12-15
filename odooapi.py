@@ -47,7 +47,7 @@ def mark_complete(order_id, token):
 def list_orders(token):
     endpoint = f"{ENDPOINT_BASE}/{token}"
     resp = requests.request(method="PROPFIND", url=endpoint, headers={"Depth": "1"})
-    resp.raise_for_status
+    resp.raise_for_status()
     root = ET.fromstring(resp.text)
     hrefs = [el.text for el in root.iter("{DAV:}href")]
     filter = f"{token}/"
@@ -61,12 +61,12 @@ def list_orders(token):
 
 
 def list_pending_orders(token=None, orders=None):
-    if not orders:
+    if orders is None:
         orders = list_orders(token)
     return [f for f in orders if not f.endswith(COMPLETE_MARKER)]
 
 
 def list_completed_orders(token=None, orders=None):
-    if not orders:
+    if orders is None:
         orders = list_orders(token)
     return [f[: -len(COMPLETE_MARKER)] for f in orders if f.endswith(COMPLETE_MARKER)]

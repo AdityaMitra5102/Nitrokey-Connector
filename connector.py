@@ -185,7 +185,7 @@ def validate_order_request(order_list):
         validate_user_exists(upn)
         assert "shippingAddress" in order, f"Shipping address missing for {upn}"
         assert "device" in order, f"Device type missing for {upn}"
-        assert order.get("device").upper() in ["NK3AM", "NK3AM", "NK3CN", "NKPK"], (
+        assert order.get("device").upper() in ["NK3AM", "NK3AN", "NK3CN", "NKPK"], (
             f"Unrecognized device type {order.get('device')} for {upn}"
         )
 
@@ -215,6 +215,7 @@ def full_order_fido_creation(order_list):
         order_fido_creation(order)
         if "provisioned" in order:
             order.pop("provisioned")
+    return order_list
 
 
 def process_order(order_id):
@@ -223,7 +224,7 @@ def process_order(order_id):
     any_waiting = False
     for order in order_list:
         try:
-            current_order = credential_container.read_item(
+            current_order = orders_container.read_item(
                 item=order["id"], partition_key=order["orderId"]
             )
         except CosmosResourceNotFoundError:
@@ -235,11 +236,10 @@ def process_order(order_id):
             current_order["status"] = order["status"]
             modified = True
         if fidoFields[1] in order:
-            if current_order["provisioned"]:
-                continue
-            post_fido_response(order["userPrincipal"], order[fidoFields[1]])
-            current_order["provisioned"] = True
-            modified = True
+            if not current_order["provisioned"]:    
+                post_fido_response(order["userPrincipal"], order[fidoFields[1]])
+                current_order["provisioned"] = True
+                modified = True
 
         new_keys = order.keys() - current_order.keys()
         for k in new_keys:
@@ -251,9 +251,9 @@ def process_order(order_id):
             any_waiting = True
         if modified:
             order_modified = True
-            credential_container.upsert_item(current_order)
+            orders_container.upsert_item(current_order)
     if not any_waiting:
-        mark_complete(order_id)
+        mark_complete(order_id, get_login_token())
     return order_modified
 
 
@@ -264,11 +264,12 @@ def make_order():
     transformed_orders, order_id = transform_orders(orders)
     order_with_fido = full_order_fido_creation(copy.deepcopy(transformed_orders))
     create_order(order_with_fido, order_id, get_login_token())
-    batch_operations = [("upsert", [order]) for order in transformed_orders]
-    orders_container.execute_item_batch(
-        batch_operations=batch_operations, partition_key=order_id
-    )
-    order_with_fido = full_order_fido_creation(transformed_orders)
+    order_chunks = [transformed_orders[i:i + 90] for i in range(0, len(transformed_orders), 90)]
+    for order_chunk in order_chunks:
+        batch_operations = [("upsert", [order]) for order in order_chunk]
+        orders_container.execute_item_batch(
+            batch_operations=batch_operations, partition_key=order_id
+        )
     return jsonify({"status": "success"})
 
 def refresh_orders_from_odoo():
@@ -295,8 +296,7 @@ def refresh_orders_from_odoo():
             "failed": failed,
         }
 
-# This function is to be scheduled nightly
-@app.route("/refreshorder", methods=["POST"])
+@app.route("/refreshorder", methods=["POST"]) # POST to ensure the function is actually called and nothing is cached
 def refresh_orders():
     return jsonify(refresh_orders_from_odoo())
 
@@ -311,7 +311,7 @@ def get_all_orders():
 
 @app.route("/order", methods=["GET"])
 def get_single_order():
-    order_id = request.args.get("orderId", None)
+    order_id = request.args.get("orderId")
     current_order = list(
         orders_container.query_items(query="SELECT * FROM c", partition_key=order_id)
     )
