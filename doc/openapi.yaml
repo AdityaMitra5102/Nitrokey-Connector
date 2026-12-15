@@ -418,5 +418,5 @@ components:
         status: shipped
         provisioned: true
         timestamp: "15/12/2026 10:30:00 CET"
-        pin: "123456"
+        pin: "0000"
         trackingLink: https://tracking.example.com/1234567890
