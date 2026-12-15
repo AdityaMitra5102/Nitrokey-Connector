@@ -1,0 +1,375 @@
+openapi: 3.0.3
+info:
+  title: Nitrokey Order Connector API
+  version: 1.0.0
+  description: |
+    API for ordering Nitrokey devices for users and tracking the orders.
+
+    Every endpoint requires a function key, sent in the `x-functions-key` header. Requests
+    without a valid key get HTTP 401.
+
+    Most failures (validation errors, unknown users, upstream errors) are returned as
+    HTTP 503 with `{"reason": "<message>"}`.
+servers:
+  - url: https://{functionApp}.azurewebsites.net
+    description: Deployed service
+    variables:
+      functionApp:
+        default: my-function-app
+
+security:
+  - functionKey: []
+
+tags:
+  - name: Auth
+  - name: Directory
+  - name: Orders
+  - name: Health
+
+paths:
+  /login:
+    post:
+      tags: [Auth]
+      summary: Log in with a token
+      description: Validates the token and, if valid, stores it for subsequent calls.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: Login token
+      responses:
+        "200":
+          description: Token valid and stored
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Logged in successfully
+        "403":
+          description: Token failed validation
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Invalid token
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /loggedin:
+    get:
+      tags: [Auth]
+      summary: Check whether a valid login token is stored
+      operationId: isLoggedIn
+      responses:
+        "200":
+          description: Login state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [loggedIn]
+                properties:
+                  loggedIn:
+                    type: boolean
+        "503":
+          $ref: "#/components/responses/ServiceError"
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /users:
+    get:
+      tags: [Directory]
+      summary: List users
+      operationId: listUsers
+      responses:
+        "200":
+          description: All users in the tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "503":
+          $ref: "#/components/responses/ServiceError"
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /makeorder:
+    post:
+      tags: [Orders]
+      summary: Create an order for one or more users
+      description: |
+        Each entry needs a user, a shipping address and a device type. A `userPrincipal` without
+        `@` gets the organization's default domain appended. The user must exist.
+      operationId: makeOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OrderRequest"
+            example:
+              orders:
+                - userPrincipal: alice
+                  shippingAddress: "1 Example Street, 10115 Berlin, Germany"
+                  device: NK3CN
+      responses:
+        "200":
+          description: Order created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: success
+        "503":
+          description: |
+            Validation failure (missing/empty `orders`, missing `userPrincipal`, `shippingAddress`
+            or `device`, unrecognised device), unknown user, or upstream error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: Request body was not JSON
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /refreshorder:
+    post:
+      tags: [Orders]
+      summary: Refresh pending orders
+      description: Updates all pending orders with their latest status and reports the outcome per order id.
+      operationId: refreshOrders
+      responses:
+        "200":
+          description: Outcome per order id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, notupdated, invalid, failed]
+                properties:
+                  updated:
+                    type: array
+                    description: Orders where at least one item changed
+                    items: { type: string }
+                  notupdated:
+                    type: array
+                    description: Orders processed with no changes
+                    items: { type: string }
+                  invalid:
+                    type: array
+                    description: Orders containing an unknown item
+                    items: { type: string }
+                  failed:
+                    type: array
+                    description: Orders that could not be processed
+                    items: { type: string }
+        "503":
+          $ref: "#/components/responses/ServiceError"
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List order ids, split by state
+      operationId: listOrders
+      responses:
+        "200":
+          description: Pending and completed orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pending, completed]
+                properties:
+                  pending:
+                    type: array
+                    description: Order ids of pending orders
+                    items: { type: string, format: uuid }
+                  completed:
+                    type: array
+                    description: Order ids of completed orders
+                    items: { type: string, format: uuid }
+        "503":
+          $ref: "#/components/responses/ServiceError"
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /order:
+    get:
+      tags: [Orders]
+      summary: Get all items of an order
+      operationId: getOrder
+      parameters:
+        - name: orderId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: |
+            Per-user items belonging to the order. Items may carry additional optional string
+            fields (e.g. a PIN or a tracking link); clients must not require them.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OrderItem"
+        "404":
+          description: No items for that order id
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 0
+                items: {}
+        "503":
+          $ref: "#/components/responses/ServiceError"
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /alive:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      operationId: alive
+      responses:
+        "200":
+          description: Service is running
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    example: running
+
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    functionKey:
+      type: apiKey
+      in: header
+      name: x-functions-key
+      description: Function key
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid function key
+
+    ServiceError:
+      description: Validation failure or upstream error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  schemas:
+    Error:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+
+    User:
+      type: object
+      properties:
+        userPrincipalName:
+          type: string
+        displayName:
+          type: string
+
+    DeviceType:
+      type: string
+      description: Compared case-insensitively.
+      enum: [NK3AN, NK3AM, NK3CN, NKPK]
+
+    OrderRequest:
+      type: object
+      required: [orders]
+      properties:
+        orders:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/OrderEntry"
+
+    OrderEntry:
+      type: object
+      required: [userPrincipal, shippingAddress, device]
+      properties:
+        userPrincipal:
+          type: string
+          description: UPN, or bare username (default domain is appended)
+          example: alice@contoso.com
+        shippingAddress:
+          type: string
+        device:
+          $ref: "#/components/schemas/DeviceType"
+
+    OrderItem:
+      type: object
+      description: |
+        Order entry for one user. Additional fields added during fulfilment, such as a PIN or a
+        tracking link, may also be present. These extra fields are optional and not guaranteed:
+        clients must not require them and should ignore any they don't recognize.
+      required: [id, orderId, userPrincipal, shippingAddress, device, status, provisioned, timestamp]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Per-user item id
+        orderId:
+          type: string
+          format: uuid
+          description: Shared by all items of one order
+        userPrincipal:
+          type: string
+        shippingAddress:
+          type: string
+        device:
+          $ref: "#/components/schemas/DeviceType"
+        status:
+          type: string
+          example: pending
+          description: '"pending" on creation, later e.g. "delivered"'
+        provisioned:
+          type: boolean
+        timestamp:
+          type: string
+          example: "15/12/2026 10:30:00 CET"
+          description: Server-local time, format `%d/%m/%Y %H:%M:%S %Z`
+      additionalProperties:
+        type: string
+      example:
+        id: 3f2b8c1e-6a4d-4e0b-9d57-1c2a7b9e4f10
+        orderId: 9a1d5e72-0c3b-4f68-8b2e-7d4c6a1f2e35
+        userPrincipal: alice@contoso.com
+        shippingAddress: 1 Example Street, 10115 Berlin, Germany
+        device: NK3CN
+        status: shipped
+        provisioned: true
+        timestamp: "15/12/2026 10:30:00 CET"
+        pin: "123456"
+        trackingLink: https://tracking.example.com/1234567890
