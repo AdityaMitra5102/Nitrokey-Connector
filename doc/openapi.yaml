@@ -377,7 +377,7 @@ components:
         userPrincipal:
           type: string
           description: UPN, or bare username (default domain is appended)
-          example: alice@contoso.com
+          example: alice@example.com
         shippingAddress:
           type: string
         device:
@@ -420,7 +420,7 @@ components:
       example:
         id: 3f2b8c1e-6a4d-4e0b-9d57-1c2a7b9e4f10
         orderId: 9a1d5e72-0c3b-4f68-8b2e-7d4c6a1f2e35
-        userPrincipal: alice@contoso.com
+        userPrincipal: alice@example.com
         shippingAddress: 1 Example Street, 10115 Berlin, Germany
         device: NK3CN
         status: shipped
