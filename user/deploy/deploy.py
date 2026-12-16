@@ -136,7 +136,7 @@ def create_db(cosmos_mgmt_client, cosmos_account):
 # Step 6: Create containers
 def create_containers(cosmos_mgmt_client, cosmos_account):
     containers = [orders_container_name, completed_orders_container_name, credential_container_name]
-    partition_keys = ["/orderId", "/CREDENTIAL"]
+    partition_keys = ["/orderId", "/orderId", "/CREDENTIAL"]
 
     for i in range(len(containers)):
         container_params = SqlContainerCreateUpdateParameters(
@@ -427,8 +427,14 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
     entra_tenant = _entra_tenant
     show_status("Login successful")
     cross_tenant_deployment = azure_tenant!=entra_tenant
+    prmpt = f"Do you want to deploy Nitrokey Connector on Azure tenant {azure_tenant}"
     if cross_tenant_deployment:
+        prmpt = f"{prmpt} with users in Entra tenant {entra_tenant}"
         show("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
+    prmpt = f"{prmpt}?"
+    prmpt_cont = choose_bool(prmpt)
+    if not prmpt_cont:
+        return
     show_status("Getting location")
     location = get_location(subscription_id, subscription_client)
     show_status("Creating Resource Group")
