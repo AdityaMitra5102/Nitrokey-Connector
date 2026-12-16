@@ -162,6 +162,7 @@ def icon_svg(source,size):
     return G.QIcon(pix)
 
 NAV_PATHS = {
+    'Token': '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-5-5 3-3m0 6 3-3"/>',
     'Home': '<path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/>',
     'New': '<path d="M3 3h2l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>',
     'Orders': '<rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1"/><path d="M9 12h6M9 16h6"/>',
@@ -287,7 +288,7 @@ class Worker(C.QThread):
 
 class App(W.QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(TITLE); self.resize(1200,800); self.api=None; self.dirty=False; self.worker=None; self.page=''; self.connected=False
+        super().__init__(); self.setWindowTitle(TITLE); self.resize(1200,800); self.api=None; self.dirty=False; self.worker=None; self.page=''; self.connected=False; self.azure_session=False
         try: logo=Path(__file__).with_name('logo.svg').read_bytes()
         except OSError:logo=PLACEHOLDER_SVG
         self.logo=icon_svg(logo,128)
@@ -390,7 +391,7 @@ class App(W.QMainWindow):
         self.dirty=False; fn()
     def ask(self,text):return W.QMessageBox.question(self,TITLE,text)==W.QMessageBox.StandardButton.Yes
     def welcome(self):
-        self.connected=False; self.api=None; self.screen('welcome','Welcome'); self.body.addStretch()
+        self.connected=False; self.azure_session=False; self.api=None; self.screen('welcome','Welcome'); self.body.addStretch()
         brand=W.QWidget(); brand_layout=W.QHBoxLayout(brand)
         brand_layout.setContentsMargins(0,0,0,0); brand_layout.setSpacing(12)
         logo=W.QLabel(); logo.setPixmap(self.logo.pixmap(76,76)); logo.setAlignment(Qt.AlignmentFlag.AlignCenter); brand_layout.addWidget(logo)
@@ -410,8 +411,8 @@ class App(W.QMainWindow):
             if isinstance(e,MultipleApps):
                 self.show_text('Azure login failed',str(e)); self.centralWidget().setEnabled(False); self.statusBar().setEnabled(True); self.status_label.setToolTip(str(e)+'\nClose the application to exit.')
             else:self.show_text('Azure login failed',str(e))
-        self.run('Signing in to Azure…',login_with_azure,lambda v:self.connect_api(*v),fail)
-    def connect_api(self,url,key):
+        self.run('Signing in to Azure…',login_with_azure,lambda v:self.connect_api(*v,via_azure=True),fail)
+    def connect_api(self,url,key,via_azure=False):
         try:api=API(url,key)
         except ValueError as e:self.show_text('Invalid credentials',str(e));return
         def work():
@@ -419,7 +420,7 @@ class App(W.QMainWindow):
             state=api.call('/loggedin').get('loggedIn')
             if not isinstance(state,bool):raise ApiError('Invalid login state response.')
             return state
-        def done(state):self.api=api; self.connected=state; self.menu() if state else self.odoo()
+        def done(state):self.api=api; self.azure_session=via_azure; self.connected=state; self.menu() if state else self.odoo()
         self.run('Checking connection…',work,done)
     def odoo(self):
         self.screen('odoo','Odoo authentication'); self.body.addStretch(); token=W.QLineEdit(); token.setEchoMode(W.QLineEdit.EchoMode.Password); token.setPlaceholderText('Odoo login token'); self.body.addWidget(token); self.body.addStretch()
@@ -434,9 +435,35 @@ class App(W.QMainWindow):
     def authenticated(self):self.connected=True; self.menu()
     def menu(self):
         self.dirty=False; self.screen('menu','Choose an operation'); self.body.addStretch()
-        for text,fn,name in [('New order',self.load_users,'New'),('View orders',self.load_orders,'Orders')]:
+        operations=[('New order',self.load_users,'New'),('View orders',self.load_orders,'Orders')]
+        if self.connected and self.azure_session:operations.append(('Get token',self.get_token,'Token'))
+        for text,fn,name in operations:
             b=self.button(text,fn,icon=nav_icon(name,'#c80636')); b.setFixedWidth(300); self.body.addWidget(b,0,Qt.AlignmentFlag.AlignCenter)
         self.body.addStretch(); self.nav(self.welcome,('Exit',self.close))
+    def get_token(self):
+        if not (self.connected and self.azure_session and self.api):return
+        dialog=W.QDialog(self); dialog.setWindowTitle('Get token'); dialog.setModal(True); dialog.setMinimumWidth(720)
+        layout=W.QVBoxLayout(dialog); layout.setContentsMargins(24,24,24,20); layout.setSpacing(14)
+        header=W.QHBoxLayout(); icon=W.QLabel(); icon.setPixmap(nav_icon('Token','#c80636').pixmap(32,32)); header.addWidget(icon)
+        heading=W.QLabel('Nitrokey Connector credentials'); font=heading.font(); font.setPointSize(16); font.setBold(True); heading.setFont(font); header.addWidget(heading,1); layout.addLayout(header)
+        url=W.QLineEdit(self.api.url); url.setReadOnly(True); url.setCursorPosition(0)
+        token=W.QLineEdit(self.api.key); token.setReadOnly(True); token.setEchoMode(W.QLineEdit.EchoMode.Password); token.setCursorPosition(0)
+        def eye_icon(hidden):
+            color=dialog.palette().color(G.QPalette.ColorRole.Text).name()
+            paths='<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'
+            if hidden:paths+='<path d="M3 3l18 18"/>'
+            return icon_svg(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{paths}</svg>',20)
+        eye=token.addAction(eye_icon(False),W.QLineEdit.ActionPosition.TrailingPosition); eye.setToolTip('Reveal token')
+        def toggle():
+            reveal=token.echoMode()==W.QLineEdit.EchoMode.Password
+            token.setEchoMode(W.QLineEdit.EchoMode.Normal if reveal else W.QLineEdit.EchoMode.Password)
+            eye.setIcon(eye_icon(reveal)); eye.setToolTip('Hide token' if reveal else 'Reveal token')
+        eye.triggered.connect(toggle)
+        for label,field in [('Nitrokey Connector URL',url),('Authentication token',token)]:
+            layout.addWidget(W.QLabel(label)); row=W.QHBoxLayout(); row.addWidget(field,1)
+            copy=self.button('Copy',lambda f=field:W.QApplication.clipboard().setText(f.text())); copy.setAutoDefault(False); row.addWidget(copy); layout.addLayout(row)
+        footer=W.QHBoxLayout(); footer.addStretch(); close=self.button('Close',dialog.accept,True); close.setDefault(True); footer.addWidget(close); layout.addLayout(footer)
+        close.setFocus(); dialog.exec(); token.clear(); dialog.deleteLater()
     def load_users(self):
         def done(users):self.users=users; self.rows=[dict(zip(HEADERS,[False,u['userPrincipalName'],u['displayName'],'','Select'])) for u in users]; self.dirty=False; self.new_order()
         self.run('Loading users…',lambda:self.api.call('/users'),done)
