@@ -339,6 +339,15 @@ def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_cli
     db_perms_poller.result()
     show("Granted database permissions")
 
+def update_app_variables(app_mgmt_client, app_name, vars):
+    settings = app_mgmt_client.web_apps.list_application_settings(RESOURCE_GROUP_NAME, app_name)
+    settings.properties = settings.properties or {}
+    settings.properties.update(vars)
+    app_mgmt_client.web_apps.update_application_settings(RESOURCE_GROUP_NAME, app_name, settings)
+
+def update_entra_variables(app_mgmt_client, app_name, client_id, client_secret):
+    vars = {"ENTRA_CLIENT_ID": client_id, "ENTRA_CLIENT_SECRET": client_secret}
+    update_app_variables(app_mgmt_client, app_name, vars)
 
 # Step 11: Graph API Permissions
 def graph_permissions(credential, principal_id):
@@ -456,6 +465,8 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
     show_status("Creating Azure function app")
     app_name, app_url, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
+    if cross_tenant_deployment:
+        update_entra_variables(app_mgmt_client, app_name, entra_client_id, entra_client_secret)
     show_status("Granting database permissions to app")
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     if not cross_tenant_deployment:
