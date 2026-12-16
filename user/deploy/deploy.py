@@ -36,6 +36,7 @@ GRAPH_BASE = "https://graph.microsoft.com"
 GRAPH = f"{GRAPH_BASE}/beta"
 PERMISSIONS = ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"]
 SECRET_VALIDITY_DAYS = 180
+KEY_SECRET_NAME = "Nitrokey Connector Entra Auth Token"
 
 DISABLE_ATTESTATION = True # Set this as false once Nitrokey is published to MDS and Microsoft uses it
 
@@ -256,7 +257,7 @@ def create_entra_app(entra_credential):
     expiry = datetime.now(timezone.utc) + timedelta(days = SECRET_VALIDITY_DAYS)
     secret_params = {
         "passwordCredential": {
-            "displayName": "Auth token",
+            "displayName": KEY_SECRET_NAME,
             "endDateTime": expiry.isoformat()
         }
     }
@@ -425,6 +426,21 @@ def test_function(app_mgmt_client, app_url, app_name):
             time.sleep(delay)
     raise ValueError("Deployment failed")
 
+def test_function_users(app_mgmt_client, app_url, app_name):
+    show("Waiting for app to connect to Entra")
+    keys = app_mgmt_client.web_apps.list_host_keys(RESOURCE_GROUP_NAME, app_name)
+    key = keys.function_keys["default"]
+    retry = 20
+    delay = 20
+    for _ in range(retry):
+        try:
+            resp = requests.get(f"{app_url}/users", headers={"x-functions-key": key})
+            resp.raise_for_status()
+            show("User read passed")
+            return
+        except Exception as e:
+            time.sleep(delay)
+    raise ValueError("Cannot read users")
 
 # Full chain
 def deploy_connector(subscription_client, suffix, _credential, _entra_credential, _subscription_id, _azure_tenant, _entra_tenant):
@@ -465,8 +481,6 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
     show_status("Creating Azure function app")
     app_name, app_url, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
-    if cross_tenant_deployment:
-        update_entra_variables(app_mgmt_client, app_name, entra_client_id, entra_client_secret)
     show_status("Granting database permissions to app")
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     if not cross_tenant_deployment:
@@ -478,6 +492,8 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
     deploy_app(app_name, app_mgmt_client)
     show_status("Waiting for Nitrokey Connector to come online")
     test_function(app_mgmt_client, app_url, app_name)
+    show_status("Waiting for Nitrokey Connector to connect to users directory")
+    test_function_users(app_mgmt_client, app_url, app_name)
     show_status("Deployment successful")
 
 # Rollback
@@ -534,8 +550,71 @@ def perform_rollback(credential, entra_credential, subscription_id, azure_tenant
             show(str(e))
     show_status("Rolling back Azure Resource Group")
     rollback_azure(credential, subscription_id)
-    show("Rollback completed")
+    show_status("Rollback completed")
     show("Passkeys policy was not reverted")
+
+# Update tokens
+
+def update_cross_tenant_secrets(credential, entra_credential, subscription_id, azure_tenant, entra_tenant):
+    if azure_tenant == entra_tenant:
+        show("Same tenant deployment does not use tokens")
+        return
+    conf = choose_bool("Nitrokey Connector will be unavailable till the secrets update. Continue?")
+    if not conf:
+        return
+    show_status("Updating tokens for Nitrokey Connector")
+    token = entra_credential.get_token(f"{GRAPH_BASE}/Application.ReadWrite.All").token
+    headers = {"Authorization": f"Bearer {token}"}
+    session = requests.Session()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+    session.headers.update(headers)
+    search_params = {
+        "$filter": f"displayName eq '{ENTRA_APP}'",
+        "$select": "id,appId,displayName"
+    }
+    search_resp = session.get(f"{GRAPH}/applications", params=search_params)
+    search_resp.raise_for_status()
+    apps = search_resp.json()["value"]
+    if len(apps) < 1:
+        show("No Entra Application available to update")
+        return
+    entra_app = apps[0]
+    client_id = entra_app["appId"]
+    object_id = entra_app["id"]
+    show("Entra app selected")
+    expiry = datetime.now(timezone.utc) + timedelta(days = SECRET_VALIDITY_DAYS)
+    app_resp = session.get(f"{GRAPH}/applications/{object_id}", params = {"$select": "passwordCredentials"})
+    app_resp.raise_for_status()
+    for cred in app_resp.json()["passwordCredentials"]:
+        if cred["displayName"] == KEY_SECRET_NAME:
+            del_params = {"keyId": cred["keyId"]}
+            del_resp=session.post(f"{GRAPH}/applications/{object_id}/removePassword", json=del_params)
+            del_resp.raise_for_status()
+            show("Revoked current token")
+
+
+    secret_params = {
+        "passwordCredential": {
+            "displayName": KEY_SECRET_NAME,
+            "endDateTime": expiry.isoformat()
+        }
+    }
+    secret_resp = session.post(f"{GRAPH}/applications/{object_id}/addPassword", json=secret_params)
+    secret_resp.raise_for_status()
+    show("New token created")
+    client_secret = secret_resp.json()["secretText"]
+    app_mgmt_client = WebSiteManagementClient(credential, subscription_id)
+    suffix = hashlib.sha256(subscription_id.encode()).hexdigest()[:10]
+    app_name = f"nitrokey-connector-app-{suffix}"
+    app_url = f"https://{app_name}.azurewebsites.net"
+    update_entra_variables(app_mgmt_client, app_name, client_id, client_secret)
+    show("Credentials updated")
+    show_status("Waiting for NItrokey Connector to update")
+    test_function_users(app_mgmt_client, app_url, app_name)
+    show_status("Secrets update complete")
 
 def enable_ui(show_func, show_status_func, choose_menu_func, choose_bool_func):
     global show, show_status, choose_menu, choose_bool

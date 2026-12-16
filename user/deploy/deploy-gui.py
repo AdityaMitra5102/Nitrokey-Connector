@@ -38,6 +38,7 @@ MICROSOFT_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 PATHS = {
     "deploy": '<path d="M7 18H5a4 4 0 0 1-.3-8A7 7 0 0 1 18 8.7a4.7 4.7 0 0 1 1 9.3h-2M12 21V12m-4 4 4-4 4 4"/>',
     "rollback": '<path d="M4 10h10a6 6 0 1 1 0 12H8M4 10l5-5m-5 5 5 5"/>',
+    "update": '<circle cx="7.5" cy="7.5" r="5"/><path d="M11 11L21 21M15 15L18 12M18 18L21 15"/>',
     "selection": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/>',
     "copy": '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
     "success": '<circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/>',
@@ -145,17 +146,24 @@ class Workflow:
             return azure, entra
 
     def rollback(self):
+        return self.tenant_operation("rollback")
+
+    def tenant_operation(self, operation):
         params = self.engine.login_required_for_rollback()
         if params is None:
-            azure, entra = self.authenticate("rollback")
+            azure, entra = self.authenticate(operation)
             credential, subscription_id, _, _, azure_tenant = azure
             entra_credential, entra_tenant = entra
         else:
             credential, entra_credential, subscription_id, azure_tenant, entra_tenant = params
-        self.ui.progress("rollback")
-        result = self.engine.perform_rollback(
+        self.ui.progress(operation)
+        routine = (self.engine.perform_rollback if operation == "rollback"
+                   else self.engine.update_cross_tenant_secrets)
+        result = routine(
             credential, entra_credential, subscription_id, azure_tenant, entra_tenant
         )
+        if operation == "update":
+            return Outcome(operation, "finished" if result is None else "success" if result is True else "not_confirmed" if result is False else "finished")
         # The CLI has no explicit success/cancellation result for rollback.
         # A normal None return alone cannot distinguish success from a declined
         # or partially unsuccessful rollback. Never parse the log to guess.
@@ -171,8 +179,8 @@ class Workflow:
             self.engine.enable_ui(
                 self.ui.show, self.ui.show_status, self.ui.choose_menu, self.ui.choose_bool
             )
-            if operation == "rollback":
-                return self.rollback()
+            if operation in ("rollback", "update"):
+                return self.tenant_operation(operation)
             try:
                 azure, entra = self.authenticate("deploy")
                 credential, subscription_id, subscription_client, suffix, azure_tenant = azure
@@ -749,6 +757,7 @@ class Wizard(W.QMainWindow):
         for key, name, text, icon in (
             ("deploy", "Deploy Nitrokey Connector", "Create a Nitrokey Connector deployment.", "deploy"),
             ("rollback", "Rollback deployment", "Perform a Nitrokey Connector rollback.", "rollback"),
+            ("update", "Update cross tenant secrets", "Update Nitrokey Connector cross tenant secrets.", "update"),
         ):
             # One accessible push button per action; all artwork is shared SVG.
             card = self.button(name + "\n" + text, lambda k=key: self.start(k),
@@ -1120,8 +1129,9 @@ class Wizard(W.QMainWindow):
             self.active_deployment = value == "deploy"
             self.current_operation = value
             self.progress_icon.setPixmap(outline(value, self.accent, 64))
-            self.progress_heading.setText("Rolling back Nitrokey Connector" if value == "rollback"
-                                          else "Deploying Nitrokey Connector")
+            self.progress_heading.setText({"rollback": "Rolling back Nitrokey Connector",
+                                           "deploy": "Deploying Nitrokey Connector",
+                                           "update": "Updating cross tenant secrets"}[value])
             self.step_label.setText(self.current_step)
             self.display_page("progress")
             self.set_status(self.current_step or "Working...")
@@ -1257,7 +1267,8 @@ class Wizard(W.QMainWindow):
 
     def complete(self, outcome):
         self.completion_state = outcome.state
-        name = "Deployment" if outcome.operation == "deploy" else "Rollback"
+        name = {"deploy": "Deployment", "rollback": "Rollback",
+                "update": "Cross tenant secrets update"}[outcome.operation]
         if outcome.state == "success":
             title = name + " successful"
         elif outcome.state == "failed":
