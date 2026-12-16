@@ -1260,17 +1260,13 @@ class Wizard(W.QMainWindow):
         name = "Deployment" if outcome.operation == "deploy" else "Rollback"
         if outcome.state == "success":
             title = name + " successful"
-            description = ("Nitrokey Connector has been deployed successfully."
-                           if outcome.operation == "deploy" else "Nitrokey Connector rollback has completed successfully.")
         elif outcome.state == "failed":
             title = name + " failed"
-            description = outcome.detail or "See the activity log for details."
         elif outcome.state == "not_confirmed":
             title = name + " not confirmed"
-            description = "See the activity log for details."
         else:
             title = name + " finished"
-            description = "The rollback routine has returned. See the activity log for its reported outcome."
+        description = "See activity logs for details."
         self.completion_title.setText(title)
         self.completion_text.setText(description)
         self.completion_log.setPlainText("\n".join(self.log_lines))
