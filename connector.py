@@ -14,10 +14,6 @@ from odooapi import (
     create_order,
     get_order,
     validate_token,
-    list_orders,
-    list_pending_orders,
-    list_completed_orders,
-    mark_complete,
 )
 
 GRAPH_URL = "https://graph.microsoft.com"

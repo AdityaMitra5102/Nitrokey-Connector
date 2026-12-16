@@ -27,16 +27,6 @@ def validate_token(token):
     resp.raise_for_status()
 
 
-def mark_complete(order_id, token):
-    endpoint = f"{ENDPOINT_BASE}/{token}/{order_id}"
-    resp = requests.request(
-        method="MOVE",
-        url=endpoint,
-        headers={"Destination": f"{endpoint}{COMPLETE_MARKER}"},
-    )
-    resp.raise_for_status()
-
-
 def list_orders(token):
     endpoint = f"{ENDPOINT_BASE}/{token}"
     resp = requests.request(method="PROPFIND", url=endpoint, headers={"Depth": "1"})
