@@ -14,18 +14,11 @@ def create_order(order_list, order_id, token):
     return resp.ok
 
 
-def _get_order_internal(order_id, token):
+def get_order(order_id, token):
     endpoint = f"{ENDPOINT_BASE}/{token}/{order_id}"
     resp = requests.get(endpoint)
     resp.raise_for_status()
     return resp.json()
-
-
-def get_order(order_id, token):
-    try:
-        return _get_order_internal(order_id, token)
-    except Exception:
-        return _get_order_internal(f"{order_id}{COMPLETE_MARKER}", token)
 
 
 def validate_token(token):
@@ -59,14 +52,3 @@ def list_orders(token):
                 files.append(file)
     return files
 
-
-def list_pending_orders(token=None, orders=None):
-    if orders is None:
-        orders = list_orders(token)
-    return [f for f in orders if not f.endswith(COMPLETE_MARKER)]
-
-
-def list_completed_orders(token=None, orders=None):
-    if orders is None:
-        orders = list_orders(token)
-    return [f[: -len(COMPLETE_MARKER)] for f in orders if f.endswith(COMPLETE_MARKER)]

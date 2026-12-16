@@ -26,6 +26,7 @@ GRAPH = f"{GRAPH_URL}/beta"
 RETRY_THRESHOLD = 5
 database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
+completed_orders_container_name = "COMPLETED_ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
 
 cached_token = None
@@ -38,6 +39,7 @@ cosmos_endpt = os.environ.get("COSMOS_ENDPOINT")
 cosmos_client = CosmosClient(cosmos_endpt, credential=credential)
 database = cosmos_client.get_database_client(database_name)
 orders_container = database.get_container_client(orders_container_name)
+completed_orders_container = database.get_container_client(completed_orders_container_name)
 credential_container = database.get_container_client(credential_container_name)
 
 
@@ -253,9 +255,24 @@ def process_order(order_id):
             order_modified = True
             orders_container.upsert_item(current_order)
     if not any_waiting:
-        mark_complete(order_id, get_login_token())
+        mark_order_complete(order_id)
     return order_modified
 
+def mark_order_complete(order_id):
+    orders = list(orders_container.query_items("SELECT * FROM c", partition_key=order_id))
+    for order in orders:
+        modified_order = {k: v for k, v in order.items() if not k.startswith("_")}
+        completed_orders_container.upsert_item(modified_order)
+        orders_container.delete_item(order["id"], partition_key=order_id)
+
+def get_orders(completed = False):
+    if not completed:
+        container = orders_container
+    else:
+        container = completed_orders_container
+
+    orders = list(container.query_items("SELECT DISTINCT VALUE c.pk FROM c", enable_cross_partition_query=True))
+    return orders
 
 @app.route("/makeorder", methods=["POST"])
 def make_order():
@@ -273,7 +290,7 @@ def make_order():
     return jsonify({"status": "success"})
 
 def refresh_orders_from_odoo():
-    order_id_list = list_pending_orders(get_login_token())
+    order_id_list = get_orders()
     updated = []
     invalid = []
     notupdated = []
@@ -303,18 +320,17 @@ def refresh_orders():
 
 @app.route("/orders", methods=["GET"])
 def get_all_orders():
-    all_orders = list_orders(get_login_token())
-    pending_orders = list_pending_orders(orders=all_orders)
-    completed_orders = list_completed_orders(orders=all_orders)
+    pending_orders = get_orders()
+    completed_orders = get_orders(completed=True)
     return jsonify({"pending": pending_orders, "completed": completed_orders})
 
 
 @app.route("/order", methods=["GET"])
 def get_single_order():
     order_id = request.args.get("orderId")
-    current_order = list(
-        orders_container.query_items(query="SELECT * FROM c", partition_key=order_id)
-    )
+    current_order = list(orders_container.query_items(query="SELECT * FROM c", partition_key=order_id))
+    if not current_order:
+        current_order = list(completed_orders_container.query_items(query="SELECT * FROM c", partition_key=order_id))
     if not current_order:
         return jsonify([]), 404
     cleaned = [{k: v for k, v in d.items() if not k.startswith("_")} for d in current_order]

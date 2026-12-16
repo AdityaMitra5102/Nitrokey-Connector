@@ -26,6 +26,7 @@ APP_URL = f"https://github.com/{REPO_OWNER}/{REPO}"
 
 database_name = "NITROKEY_ORDERS"
 orders_container_name = "ORDERS"
+completed_orders_container_name = "COMPLETED_ORDERS"
 credential_container_name = "NITROKEY_TOKEN"
 APPLICATION_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e" # MS Graph CLI Tools ID https://learn.microsoft.com/en-us/troubleshoot/entra/entra-id/governance/verify-first-party-apps-sign-in
 COSMOS_DATA_CONTRIBUTOR = "00000000-0000-0000-0000-000000000002" # Hardcoded from https://learn.microsoft.com/en-us/azure/cosmos-db/reference-data-plane-security 
@@ -134,7 +135,7 @@ def create_db(cosmos_mgmt_client, cosmos_account):
 
 # Step 6: Create containers
 def create_containers(cosmos_mgmt_client, cosmos_account):
-    containers = [orders_container_name, credential_container_name]
+    containers = [orders_container_name, completed_orders_container_name, credential_container_name]
     partition_keys = ["/orderId", "/CREDENTIAL"]
 
     for i in range(len(containers)):
