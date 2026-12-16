@@ -4,13 +4,17 @@ from deploy import login, login_entra, deploy_connector, login_required_for_roll
 
 ### Utils
 def enable_cli():
-    global show, choose_menu, choose_bool
+    global show, show_status, choose_menu, choose_bool
     show = show_cli
+    show_status = show_status_cli
     choose_menu = choose_menu_cli
     choose_bool = choose_bool_cli
-    enable_ui(show, choose_menu, choose_bool)
+    enable_ui(show, show_status, choose_menu, choose_bool)
 
 def show_cli(s):
+    print(s)
+
+def show_status_cli(s):
     print(s)
 
 def choose_menu_cli(options, title):

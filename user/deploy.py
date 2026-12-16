@@ -425,26 +425,43 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
     subscription_id = _subscription_id
     azure_tenant = _azure_tenant
     entra_tenant = _entra_tenant
+    show_status("Login successful")
     cross_tenant_deployment = azure_tenant!=entra_tenant
     if cross_tenant_deployment:
         show("Cross tenant deployment will be performed. Azure and Entra are on different tenants.")
+    show_status("Getting location")
     location = get_location(subscription_id, subscription_client)
+    show_status("Creating Resource Group")
     create_rg(credential, subscription_id, location)
+    show_status("Creating Storage account")
     storage_string = create_storage_account(credential, subscription_id, suffix, location)
+    show_status("Creating Database account")
     cosmos_account, cosmos_endpoint, cosmos_mgmt_client, db_account=create_cosmos_account(credential, suffix, subscription_id, location)
+    show_status("Creating Database")
     create_db(cosmos_mgmt_client, cosmos_account)
+    show_status("Creating Database containers")
     create_containers(cosmos_mgmt_client, cosmos_account)
     entra_client_id = ""
     entra_client_secret = ""
     if cross_tenant_deployment:
+        show_status("Deleting existing Entra application")
+        rollback_entra(entra_credential) # Delete previously existing apps
+        show_status("Creating Entra Enterprise App Registration")
         entra_client_id, entra_client_secret = create_entra_app(entra_credential)
+    show_status("Creating Azure function app")
     app_name, app_url, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
+    show_status("Granting database permissions to app")
     cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
     if not cross_tenant_deployment:
+        show_status("Granting Entra permissions to app")
         graph_permissions(credential, principal_id)
+    show_status("Enabling passkeys in tenant")
     enable_passkeys(entra_credential)
+    show_status("Deploying Nitrokey Connector")
     deploy_app(app_name, app_mgmt_client)
+    show_status("Waiting for Nitrokey Connector to come online")
     test_function(app_mgmt_client, app_url, app_name)
+    show_status("Deployment successful")
 
 # Rollback
 def rollback_entra(entra_credential):
@@ -493,16 +510,19 @@ def perform_rollback(credential, entra_credential, subscription_id, azure_tenant
     if cross_tenant:
         show("Cross tenant deployment was used")
         try:
+            show_status("Rolling back Entra Enterprise App Registrations")
             rollback_entra(entra_credential)
             show("Entra rollback completed")  
         except Exception as e:
             show(str(e))
+    show_status("Rolling back Azure Resource Group")
     rollback_azure(credential, subscription_id)
     show("Rollback completed")
     show("Passkeys policy was not reverted")
 
-def enable_ui(show_func, choose_menu_func, choose_bool_func):
-    global show, choose_menu, choose_bool
+def enable_ui(show_func, show_status_func, choose_menu_func, choose_bool_func):
+    global show, show_status, choose_menu, choose_bool
     show = show_func
+    show_status = show_status_func
     choose_menu = choose_menu_func
     choose_bool = choose_bool_func
