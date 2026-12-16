@@ -60,8 +60,8 @@ def handle_exception(e):
 
 def validate_login_token(token):
     try:
-        validate_token(token)
-        return True
+        ct = validate_token(token)
+        return ct
     except Exception:
         return False
 
@@ -122,7 +122,8 @@ def login_token():
     global cached_token
     token = request.form.get("token", "")
     cached_token = None
-    if not validate_login_token(token):
+    token = validate_login_token(token)
+    if not token:
         return "Invalid token", 403
     token_ob = {"id": "NITROKEY_TOKEN", "cred": "CREDENTIAL", "value": token}
     credential_container.upsert_item(body=token_ob)
