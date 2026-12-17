@@ -5,7 +5,6 @@ import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 ENDPOINT_BASE = "https://cloud.nitrokey.com/public.php/dav/files"
-COMPLETE_MARKER = ".complete"
 
 def _clean_token(token):
     try:
