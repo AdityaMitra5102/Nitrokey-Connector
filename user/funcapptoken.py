@@ -36,11 +36,25 @@ def find_function_app():
 
 def test(key, url):
     r = requests.get(
-        f"{url}/alive",
+        f"{url}/loggedin",
         headers={"x-functions-key": key},
     )
     r.raise_for_status()
-    print("App is active")
+    print(r.text)
+
+    r = requests.get(
+        f"{url}/getToken",
+        headers={"x-functions-key": key},
+    )
+    #r.raise_for_status()
+    print(r.status_code, "   ", r.text)
+    
+    r = requests.post(
+        f"{url}/refreshorder",
+        headers={"x-functions-key": key},
+    )
+    r.raise_for_status()
+    print(r.text)
 
 def main():
     url, key = find_function_app()

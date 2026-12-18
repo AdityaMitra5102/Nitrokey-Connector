@@ -73,7 +73,7 @@ def get_login_token():
     try:
         token = credential_container.read_item(
             item="NITROKEY_TOKEN", partition_key="CREDENTIAL"
-        ).get("value", None)
+        ).get("value")
     except CosmosResourceNotFoundError:
         token = None
     if token:
@@ -292,6 +292,7 @@ def refresh_orders_from_odoo():
     invalid = []
     notupdated = []
     failed = []
+    error_msg = ""
     for order_id in order_id_list:
         try:
             if process_order(order_id):
@@ -300,14 +301,17 @@ def refresh_orders_from_odoo():
                 notupdated.append(order_id)
         except ValueError:
             invalid.append(order_id)
-        except Exception:
+        except Exception as e:
+            error_msg+=str(e)+" "
             failed.append(order_id)
+
             
     return {
             "updated": updated,
             "notupdated": notupdated,
             "invalid": invalid,
             "failed": failed,
+            "msg": error_msg
         }
 
 @app.route("/refreshorder", methods=["POST"]) # POST to ensure the function is actually called and nothing is cached

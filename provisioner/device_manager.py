@@ -25,16 +25,16 @@ def get_pin_proto(info):
 
 class UI_Callbacks:
     def status(self, s):
-        print(s)
+        pass
 
     def touch_start(self):
-        print("Touch the authenticator")
+        pass
 
     def touch_end(self):
-        print("Finish touching authenticator")
+        pass
 
     def update(self):
-        print("Update UI components")
+        pass
 
 class DevInteraction(UserInteraction):
     def __init__(self, pin, touch_callback = None):
@@ -180,11 +180,14 @@ class Device:
         self.ui.touch_end()
         self.show_status("FIDO2 Credential created")
         self.fido_response = transform_response(result, self.name)
+        if (not self.pin_protected) and self.support_pin_expiry:
+            self.expire_pin()
         self.is_complete = True
 
     def perform_provision(self):
         try:
             self.start_processing()
+            self.update_order()
         except Exception as e:
             self.show_status(f"Error: {str(e)}")
             self.is_errored = True

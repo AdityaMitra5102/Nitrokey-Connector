@@ -5,7 +5,7 @@ from nitrokey.trussed._connection import Transport
 
 
 from device_manager import Device, UI_Callbacks
-from provisioner_utils import validate_customer_token, count_devices_id, get_pending_orders, count_devices, update_order, get_full_order, update_full_order, device_types, device_names
+from provisioner_utils import validate_customer_token, count_devices_id, get_pending_orders, count_devices, update_order, get_full_order, update_full_order, device_types, device_names, get_pending
 
 class Provisioner:
     def __init__(self, ui_callbacks = None):
@@ -33,7 +33,7 @@ class Provisioner:
         self.order_id = order_id
         self.orders = get_full_order(self.order_id, self.customer_token)
 
-    def get_devices_orders(self, order=None):
+    def get_devices_orders(self, order=None): 
         if order is None:
             order = self.get_pending_order()
         return count_devices(order)
@@ -60,7 +60,7 @@ class Provisioner:
         return True
 
     def get_pending_order(self):
-        return get_pending_orders(self.orders)
+        return get_pending(self.orders)
 
     def update_all_orders(self):
         for d in self.devices:

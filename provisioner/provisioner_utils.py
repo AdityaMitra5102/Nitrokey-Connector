@@ -1,5 +1,7 @@
 from fido2.utils import websafe_decode, websafe_encode
 from fido2.webauthn import PublicKeyCredentialCreationOptions
+import copy
+
 from odooapi import validate_token, list_orders, get_order, create_order
 
 fidoFields = ["FidoRequest", "FidoResponse"]
@@ -56,7 +58,7 @@ def count_devices_id(order_id, token):
     order = get_order(order_id, token)
     return count_devices(order)
 
-def count_devices(order):
+def count_devices(order): # Order as list
     devices = {d: 0 for d in device_types}
     order = get_pending(order)
     for o in order:
@@ -64,15 +66,20 @@ def count_devices(order):
         devices[device] +=1
     return devices
 
-def get_pending(order):
+def get_pending(order): # Order as list
     pending = []
-    for o in order:
+    for k in order:
+        if isinstance(k, str):
+            o = order[k]
+        else:
+            o = k
         if fidoFields[1] not in o:
             pending.append(o)
     return pending
 
 
-def transform_request(fidoReq):
+def transform_request(fidoReq_temp):
+    fidoReq = copy.deepcopy(fidoReq_temp)
     assert "publicKey" in fidoReq
     pubkey = fidoReq["publicKey"]
     pubkey["challenge"] = websafe_decode(pubkey["challenge"])

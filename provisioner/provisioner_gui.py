@@ -7,6 +7,7 @@ and device state transitions belong to provisioner.py.
 from __future__ import annotations
 
 import sys
+import traceback
 from pathlib import Path
 from typing import Callable
 
@@ -38,10 +39,11 @@ TOUCH_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
 
 
 def safe_check(check: Callable) -> bool:
-    """Readiness checks are advisory: errors are silently treated as False."""
+    """Readiness checks return False on exception; tracebacks go to stderr only."""
     try:
         return bool(check())
     except Exception:
+        traceback.print_exc()
         return False
 
 
@@ -146,6 +148,7 @@ class Job(C.QThread):
         try:
             self.result = self.fn()
         except Exception as exc:
+            traceback.print_exc()
             self.error = exc
         finally:
             self.fn = None
@@ -440,6 +443,7 @@ class MainWindow(W.QMainWindow):
         try:
             return text_value(self.p.device_name(code)) or str(code)
         except Exception:
+            traceback.print_exc()
             return str(code)
 
     def button(self, text, fn, primary=False, art=None):
@@ -1013,6 +1017,7 @@ class MainWindow(W.QMainWindow):
                 can_assign = bool(self.p.ready_for_order_assignment())
                 too_many = not can_assign
             except Exception:
+                traceback.print_exc()
                 can_assign = False
         self.assign_button.setEnabled(can_assign)
         self.start_button.setEnabled(can_start)
@@ -1180,6 +1185,7 @@ def main():
         p = Provisioner()
         window = MainWindow(p, assets)
     except Exception as exc:
+        traceback.print_exc()
         W.QMessageBox.critical(None, TITLE, f"Cannot start the provisioner:\n{exc}")
         return 1
     window.show()

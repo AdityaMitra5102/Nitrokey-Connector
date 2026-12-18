@@ -137,7 +137,7 @@ def create_db(cosmos_mgmt_client, cosmos_account):
 # Step 6: Create containers
 def create_containers(cosmos_mgmt_client, cosmos_account):
     containers = [orders_container_name, completed_orders_container_name, credential_container_name]
-    partition_keys = ["/orderId", "/orderId", "/CREDENTIAL"]
+    partition_keys = ["/orderId", "/orderId", "/cred"]
 
     for i in range(len(containers)):
         container_params = SqlContainerCreateUpdateParameters(
