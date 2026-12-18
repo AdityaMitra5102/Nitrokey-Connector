@@ -7,7 +7,6 @@ and device state transitions belong to provisioner.py.
 from __future__ import annotations
 
 import sys
-import traceback
 from pathlib import Path
 from typing import Callable
 
@@ -23,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 
 ICON_PATHS = {
     "check": '<path d="m5 12 4 4L19 6"/>',
+    "success": '<circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/>',
     "refresh": '<path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/>',
     "orders": '<rect x="5" y="5" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="5" rx="1"/><path d="M9 12h6M9 16h6"/>',
     "play": '<path d="M8 4v16l13-8Z"/>',
@@ -38,12 +38,13 @@ TOUCH_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
 </g></svg>"""
 
 
-def safe_check(check: Callable) -> bool:
-    """Readiness checks return False on exception; tracebacks go to stderr only."""
+def safe_check(check: Callable, on_error=None) -> bool:
+    """Readiness checks return False on exception and notify the GUI."""
     try:
         return bool(check())
-    except Exception:
-        traceback.print_exc()
+    except Exception as exc:
+        if on_error is not None:
+            on_error(exc)
         return False
 
 
@@ -148,7 +149,6 @@ class Job(C.QThread):
         try:
             self.result = self.fn()
         except Exception as exc:
-            traceback.print_exc()
             self.error = exc
         finally:
             self.fn = None
@@ -332,8 +332,11 @@ class DevicePanel(W.QFrame):
     @C.Slot()
     def backend_updated(self):
         if self.active:
-            self.refresh_state()
-            self.window.recheck_buttons()
+            try:
+                self.refresh_state()
+                self.window.recheck_buttons()
+            except Exception as exc:
+                self.window.show_error("Could not update device", exc)
 
     def refresh_state(self):
         dev = self.device
@@ -374,7 +377,7 @@ class DevicePanel(W.QFrame):
 
         complete = bool(dev.is_complete)
         errored = bool(dev.is_errored)
-        self.logo_color = GREEN if complete else GREY if safe_check(dev.is_ready) else RED
+        self.logo_color = GREEN if complete else GREY if self.window.check_device(dev, "is_ready") else RED
         self.show_logo()
         result, bg = ("FAIL", RED) if errored else ("PASS", GREEN) if complete else ("WAITING", "#72777f")
         self.result.setText(result)
@@ -427,7 +430,7 @@ class MainWindow(W.QMainWindow):
         self.order_id = None
         self.order_rows = []
         self.order_excess = False
-        self._warning_open = False
+        self.status_error = False
         self.page = 0
         self.progress_rows = {}
         self._build()
@@ -442,8 +445,8 @@ class MainWindow(W.QMainWindow):
         # as-is if the backend has no name for them yet.
         try:
             return text_value(self.p.device_name(code)) or str(code)
-        except Exception:
-            traceback.print_exc()
+        except Exception as exc:
+            self.show_error("Could not resolve device type", exc)
             return str(code)
 
     def button(self, text, fn, primary=False, art=None):
@@ -501,6 +504,7 @@ class MainWindow(W.QMainWindow):
         self.build_auth()
         self.build_orders()
         self.build_workspace()
+        self.build_completion()
 
         self.footer = W.QWidget(objectName="footer")
         f = W.QHBoxLayout(self.footer)
@@ -525,8 +529,14 @@ class MainWindow(W.QMainWindow):
         bar = self.statusBar()
         bar.setSizeGripEnabled(False)
         bar.setMinimumHeight(42)
+        self.status_warning = label()
+        self.status_warning.setFixedSize(22, 22)
+        self.status_warning.setContentsMargins(2, 0, 0, 0)
+        self.status_warning.hide()
+        bar.addWidget(self.status_warning)
         self.status = label("Ready", "status")
         self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bar.addWidget(self.status, 1)
         self.step = label("", "muted")
         self.step.setContentsMargins(0, 0, 10, 0)
@@ -693,6 +703,21 @@ class MainWindow(W.QMainWindow):
         l.addWidget(self.progress_area)
         self.progress_area.hide()
 
+    def build_completion(self):
+        l = self.page_layout("completion")
+        l.addStretch(1)
+        self.completion_icon = label()
+        self.completion_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.completion_icon.setPixmap(icon("success", GREEN, 96).pixmap(96, 96))
+        l.addWidget(self.completion_icon)
+        title = heading("Provisioning complete", 25)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(title)
+        note = label("All devices in this order have been provisioned.", "muted", True)
+        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        l.addWidget(note)
+        l.addStretch(2)
+
     def system_theme_changed(self, _):
         if self.theme == "System":
             self.apply_theme("System")
@@ -713,6 +738,7 @@ class MainWindow(W.QMainWindow):
         accent = "#ff6b5b" if dark else "#c0392b"
         self.error_color = "#ff6b5b" if dark else RED
         self.success_color = "#3fb950" if dark else GREEN
+        self.completion_icon.setPixmap(icon("success", self.success_color, 96).pixmap(96, 96))
         self.muted = muted
         roles = G.QPalette.ColorRole
         pal = G.QPalette()
@@ -728,7 +754,7 @@ class MainWindow(W.QMainWindow):
         app.setStyleSheet(f"""
             QWidget {{ color:{fg}; }}
             QMainWindow, QWidget#root, QWidget#welcome, QWidget#auth, QWidget#orders, QWidget#workspace,
-            QWidget#deviceArea {{ background:{bg}; }}
+            QWidget#deviceArea, QWidget#completion {{ background:{bg}; }}
             QWidget#header, QWidget#footer {{ background:{panel}; }}
             QWidget#header {{ border-bottom:1px solid {border}; }}
             QWidget#footer {{ border-top:1px solid {border}; }}
@@ -774,10 +800,29 @@ class MainWindow(W.QMainWindow):
             QScrollBar::add-page,QScrollBar::sub-page {{ background:transparent; }}
         """)
         self.set_auth_message(getattr(self, "auth_state", ""))
+        self.refresh_status_style()
 
-    def set_status(self, text, error=False):
-        self.status.setText(text)
-        self.status.setStyleSheet(f"color:{self.error_color if error else self.muted};")
+    def refresh_status_style(self):
+        self.status.setStyleSheet(f"color:{self.error_color if self.status_error else self.muted};")
+        self.status_warning.setPixmap(icon("warning", self.error_color, 20).pixmap(20, 20))
+        self.status_warning.setVisible(self.status_error)
+
+    def set_status(self, text, error=False, clear_error=False):
+        # Background callbacks and progress messages must not immediately erase errors.
+        if self.status_error and not error and not clear_error:
+            return
+        self.status_error = error
+        self.status.setText(str(text))
+        self.status.setToolTip(str(text) if error else "")
+        self.refresh_status_style()
+
+    def show_error(self, title, message):
+        detail = str(message).strip() or type(message).__name__
+        self.set_status(f"{title}: {detail}" if title else detail, error=True)
+
+    def check_device(self, device, method):
+        return safe_check(lambda: getattr(device, method)(), lambda exc: self.show_error(
+            f"{text_value(device.name)} — {method}", exc))
 
     def show_page(self, page):
         self.page = page
@@ -785,9 +830,10 @@ class MainWindow(W.QMainWindow):
         self.footer.setVisible(page != 3)
         self.header_brand.setVisible(page != 0)
         self.back.setVisible(page in (1, 2))
-        self.next.setText("Get started" if page == 0 else "Next")
-        self.step.setText(f"Step {page+1} of 4" if page < 3 else f"Order {self.order_id}")
-        self.set_status(("Ready", "Customer authentication", "Select customer order", "Ready")[page])
+        self.exit.setVisible(page != 4)
+        self.next.setText("Get started" if page == 0 else "Finish" if page == 4 else "Next")
+        self.step.setText(f"Step {page+1} of 5" if page < 3 else f"Order {self.order_id}")
+        self.set_status(("Ready", "Customer authentication", "Select customer order", "Ready", "Provisioning complete")[page], clear_error=True)
         self.update_navigation()
         if page == 3:
             self.recheck_buttons()
@@ -795,7 +841,7 @@ class MainWindow(W.QMainWindow):
     def update_navigation(self):
         self.back.setEnabled(not self.global_busy)
         self.next.setEnabled(not self.global_busy and
-                             (self.page == 0 or self.page == 1 and self.customer_valid or
+                             (self.page in (0, 4) or self.page == 1 and self.customer_valid or
                               self.page == 2 and bool(self.orders_table.selectedItems())))
         self.token.setEnabled(not self.global_busy)
         self.token.setReadOnly(self.customer_valid)
@@ -812,6 +858,8 @@ class MainWindow(W.QMainWindow):
             self.load_orders()
         elif self.page == 2 and self.orders_table.selectedItems():
             self.select_order()
+        elif self.page == 4:
+            self.close()
 
     def go_back(self):
         if not self.global_busy and self.page in (1, 2):
@@ -826,13 +874,13 @@ class MainWindow(W.QMainWindow):
     def token_changed(self):
         if not self.customer_valid and getattr(self, "auth_state", "") == "error":
             self.set_auth_message("")
+            self.set_status("Customer authentication", clear_error=True)
         if hasattr(self, "next"):
             self.update_navigation()
 
     def set_auth_message(self, state):
         self.auth_state = state
-        messages = {"success": "Customer token validated successfully.",
-                    "error": "Invalid customer token. Please try again."}
+        messages = {"success": "Customer token validated successfully."}
         self.auth_message.setText(messages.get(state, ""))
         color = self.success_color if state == "success" else self.error_color
         self.auth_message.setStyleSheet(f"color:{color};")
@@ -850,7 +898,7 @@ class MainWindow(W.QMainWindow):
 
         def fail(_):
             self.set_auth_message("error")
-            self.set_status("Invalid customer token", True)
+            self.set_status("Invalid customer token. Please try again.", True)
             self.token.setFocus()
             self.token.selectAll()
 
@@ -930,20 +978,23 @@ class MainWindow(W.QMainWindow):
         done, failed = callbacks
         result, error = job.result, job.error
         job.deleteLater()
-        if error is None:
-            done(result)
-        else:
-            failed(error)
-
-    def error_popup(self, title, message):
-        self.set_status(title, True)
-        W.QMessageBox.critical(self, title, str(message))
+        try:
+            if error is None:
+                done(result)
+            else:
+                failed(error)
+        except Exception as exc:
+            # Also report exceptions raised while applying a worker's result.
+            if not self.jobs and self.global_busy:
+                self.batch_running = False
+                self.set_global_busy(False)
+            self.show_error("Operation failed", exc)
 
     def set_global_busy(self, busy, message=None):
         self.global_busy = busy
         self.working_bar.setVisible(busy and not self.batch_running)
         if message:
-            self.set_status(message)
+            self.set_status(message, clear_error=True)
         self.update_navigation()
         if self.page == 3:
             for panel in self.panels:
@@ -965,7 +1016,7 @@ class MainWindow(W.QMainWindow):
             if failed:
                 failed(exc)
             else:
-                self.error_popup("Operation failed", str(exc))
+                self.show_error("Operation failed", exc)
 
         self.launch(fn, ok, fail)
 
@@ -1010,30 +1061,29 @@ class MainWindow(W.QMainWindow):
         # Only evaluate the backend devices associated with the current panels.
         devices = [p.device for p in self.panels]
         can_assign = False
-        can_start = bool(devices) and all(safe_check(d.is_ready) for d in devices)
+        can_start = bool(devices) and all(self.check_device(d, "is_ready") for d in devices)
         too_many = False
-        if devices and all(safe_check(d.ready_for_order) for d in devices):
+        if devices and all(self.check_device(d, "ready_for_order") for d in devices):
             try:
                 can_assign = bool(self.p.ready_for_order_assignment())
                 too_many = not can_assign
-            except Exception:
-                traceback.print_exc()
+            except Exception as exc:
+                self.show_error("Could not check order assignment readiness", exc)
                 can_assign = False
         self.assign_button.setEnabled(can_assign)
         self.start_button.setEnabled(can_start)
-        if too_many and not self.order_excess and not self._warning_open:
+        if too_many:
             self.order_excess = True
-            self._warning_open = True
-            try:
-                self.error_popup("Order assignment error", "More devices connected than in order")
-            finally:
-                self._warning_open = False
-        elif not too_many:
+            self.show_error("", "More devices connected than in order")
+        else:
+            if self.order_excess and self.status.text() == "More devices connected than in order":
+                self.set_status("Ready", clear_error=True)
             self.order_excess = False
 
     def configure_device(self, panel, fn):
         if self.global_busy or panel.config_busy or not panel.active:
             return
+        self.set_status("Ready", clear_error=True)
         panel.config_busy = True
         panel.update_input_controls()
         # Only Refresh is globally guarded during individual blocking operations;
@@ -1051,7 +1101,7 @@ class MainWindow(W.QMainWindow):
         def fail(_):
             release()
             # Do not include raw exception strings in case they contain a PIN.
-            self.error_popup("Device configuration failed", "The device operation failed. Please try again.")
+            self.show_error("Device configuration failed", "The device operation failed. Please try again.")
 
         self.launch(fn, done, fail)
 
@@ -1069,9 +1119,10 @@ class MainWindow(W.QMainWindow):
         self.batch_errors = 0
         self.set_global_busy(True, "Provisioning devices…")
         for panel in self.panels:
-            def failed(_exception, panel=panel):
+            def failed(exc, panel=panel):
                 # Defensive only: the backend normally handles its own errors.
                 self.batch_errors += 1
+                self.show_error(f"{text_value(panel.device.name)} — provisioning failed", exc)
                 panel.append_log("Provisioning worker stopped unexpectedly.")
                 self.device_finished()
             self.launch(panel.device.perform_provision, lambda _: self.device_finished(), failed)
@@ -1085,23 +1136,26 @@ class MainWindow(W.QMainWindow):
 
         def done(_):
             # Keep the global busy guard until the counters are refreshed.
-            if self.batch_errors:
-                W.QMessageBox.warning(self, "Provisioning finished",
-                    "Current batch of devices finished. One or more workers stopped unexpectedly.")
-            else:
+            if not self.batch_errors:
                 W.QMessageBox.information(self, "Provisioning complete", "Current batch of devices provisioned")
             self.refresh_progress(after_batch=True)
 
         def failed(exc):
             self.batch_running = False
             self.set_global_busy(False)
-            self.error_popup("Order update failed", str(exc))
+            self.show_error("Order update failed", exc)
 
         self.launch(self.p.update_all_orders, done, failed)
 
-    def counts(self):
-        total = dict(self.p.get_devices_orders(self.p.orders))
+    def counts(self, after_batch=False):
         pending = dict(self.p.get_devices_orders())
+        # Check the freshly fetched pending counts directly. An empty mapping
+        # or zero for every device type means the order is complete.
+        if after_batch and all(count == 0 for count in pending.values()):
+            return True, []
+
+        # Totals are only needed to render progress bars on the workspace.
+        total = dict(self.p.get_devices_orders(self.p.orders))
         rows = []
         for key in dict.fromkeys([*total, *pending]):
             count = total.get(key, 0)
@@ -1111,24 +1165,29 @@ class MainWindow(W.QMainWindow):
             if count < 0 or remaining < 0 or remaining > count:
                 raise ValueError(f"Inconsistent order counts for {key}.")
             rows.append((key, count - remaining, count))
-        return rows
+        return False, rows
 
     def refresh_progress(self, after_batch=False):
         if not after_batch:
             self.set_global_busy(True, "Loading order progress…")
 
-        def done(rows):
-            self.render_progress(rows)
+        def done(result):
+            order_complete, rows = result
             self.batch_running = False
+            if order_complete:
+                self.show_page(4)
+            else:
+                self.render_progress(rows)
             self.set_global_busy(False)
-            self.set_status("Ready")
+            if not order_complete:
+                self.set_status("Ready")
 
         def failed(exc):
             self.batch_running = False
             self.set_global_busy(False)
-            self.error_popup("Could not refresh order progress", str(exc))
+            self.show_error("Could not refresh order progress", exc)
 
-        self.launch(self.counts, done, failed)
+        self.launch(lambda: self.counts(after_batch), done, failed)
 
     def render_progress(self, rows):
         for key in list(self.progress_rows):
@@ -1185,8 +1244,35 @@ def main():
         p = Provisioner()
         window = MainWindow(p, assets)
     except Exception as exc:
-        traceback.print_exc()
-        W.QMessageBox.critical(None, TITLE, f"Cannot start the provisioner:\n{exc}")
+        # No normal window exists yet. Use a small fallback window with the
+        # same status-bar error treatment rather than a modal error dialog.
+        window = W.QMainWindow()
+        window.setWindowTitle(TITLE)
+        window.resize(740, 300)
+        content = W.QWidget()
+        layout = W.QVBoxLayout(content)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.addWidget(heading(TITLE, 20))
+        layout.addStretch()
+        close = W.QPushButton("Close")
+        close.clicked.connect(window.close)
+        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        window.setCentralWidget(content)
+        bar = window.statusBar()
+        bar.setSizeGripEnabled(False)
+        bar.setMinimumHeight(42)
+        dark = app.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        error_color = "#ff6b5b" if dark else RED
+        warning = label()
+        warning.setPixmap(icon("warning", error_color, 20).pixmap(20, 20))
+        bar.addWidget(warning)
+        message = label(f"Cannot start the provisioner: {exc}", wrap=True)
+        message.setStyleSheet(f"color:{error_color};")
+        message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        message.setToolTip(message.text())
+        bar.addWidget(message, 1)
+        window.show()
+        app.exec()
         return 1
     window.show()
     return app.exec()
