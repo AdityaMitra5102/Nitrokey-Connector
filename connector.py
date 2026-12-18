@@ -268,7 +268,7 @@ def get_orders(completed = False):
     else:
         container = completed_orders_container
 
-    orders = list(container.query_items("SELECT DISTINCT VALUE c.pk FROM c", enable_cross_partition_query=True))
+    orders = list(container.query_items("SELECT DISTINCT VALUE c.orderId FROM c", enable_cross_partition_query=True))
     return orders
 
 @app.route("/makeorder", methods=["POST"])

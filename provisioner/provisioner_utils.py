@@ -1,6 +1,6 @@
 from fido2.utils import websafe_decode, websafe_encode
 from fido2.webauthn import PublicKeyCredentialCreationOptions
-from odooapi import validate_token, list_orders, get_order
+from odooapi import validate_token, list_orders, get_order, create_order
 
 fidoFields = ["FidoRequest", "FidoResponse"]
 device_types = ["NK3AM", "NK3AN", "NK3CN", "NKPK"]
@@ -28,6 +28,20 @@ def get_pending_orders(token):
 def update_order(order, id, val):
     order[id] = val
 
+def validate_customer_token(token):
+    return validate_token(token)
+
+def get_full_order(order_id, token):
+    full_order = get_order(order_id, token)
+    return transform_order_to_dict(full_order)
+
+def update_full_order(order_id, token, updated):
+    full_order = get_full_order(order_id, token)
+    for order in updated:
+        full_order[order] = updated[order]
+    full_order_list = transform_order_to_list(full_order)
+    create_order(full_order_list, order_id, token)
+
 #[{"userPrincipal": userPrincipal, "shippingAddress": shippingAddress, "device": device(NK3AN/ NK3AM/ NK3CN/ NKPK)}]}
 def validate_order(orders):
     for order in orders:
@@ -38,12 +52,25 @@ def validate_order(orders):
         assert order["device"] in device_types, "Invalid device type"
         assert fidoFields[0] in order, "FIDO Request not present"
 
+def count_devices_id(order_id, token):
+    order = get_order(order_id, token)
+    return count_devices(order)
+
 def count_devices(order):
     devices = {d: 0 for d in device_types}
+    order = get_pending(order)
     for o in order:
         device = o["device"]
         devices[device] +=1
     return devices
+
+def get_pending(order):
+    pending = []
+    for o in order:
+        if fidoFields[1] not in o:
+            pending.append(o)
+    return pending
+
 
 def transform_request(fidoReq):
     assert "publicKey" in fidoReq

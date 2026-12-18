@@ -6,14 +6,15 @@ from fido2.ctap2 import ClientPin, Config
 from fido2.client import DefaultClientDataCollector, Fido2Client, UserInteraction
 import secrets
 
-from provisioner_utils import fidoFields
+from provisioner_utils import fidoFields, transform_request, transform_response
+
 nk3xn_types = ["NK3AN", "NK3CN"]
 
 RP_ID = "login.microsoft.com"
 
 PIN_LENGTH = 4
 def generate_pin():
-    temp_pin = f"{secrets.randbelow(10000):04d}"
+    temp_pin = "".join(secrets.choice("0123456789") for _ in range(PIN_LENGTH))
     return temp_pin
 
 def get_pin_proto(info):
@@ -51,8 +52,10 @@ class DevInteraction(UserInteraction):
         return True
 
 class Device:
-    def __init__(self, dev, ui_callbacks):
+    def __init__(self, dev, ui_callbacks = None):
         self.device = dev
+        if ui_callbacks is None:
+            ui_callbacks = UI_Callbacks()
         self.ui = ui_callbacks
         self.order = None
         self.uuid = str(dev.uuid())
@@ -61,10 +64,12 @@ class Device:
         self.shipping_address = ""
         self.fido_request = None
         self.fido_response = None
+        self.is_errored = False
+        self.is_complete = False
         if isinstance(dev, NKPK.NKPK):
             self.dev_type = "NKPK"
             self.dev_type_editable = False
-        else:
+        elif isinstance(dev, NK3.NK3):
             v = dev.admin.status().variant
             if v == Variant.NRF52:
                 self.dev_type = "NK3AM"
@@ -73,6 +78,8 @@ class Device:
                 self.dev_type = "NK3xN"
                 self.dev_type_editable = True
                 self.dev_type_edit_options = nk3xn_types
+        else:
+            self.is_errored = True
 
         self.name = f"{self.dev_type} {self.uuid[:5]}"
         self.ctap_hid = self.device.ctaphid_device()
@@ -81,16 +88,33 @@ class Device:
         self.support_pin_expiry = info.options.get("authnrCfg", False)
         self.pin_protected = info.options.get("clientPin", False)
         self.is_locked = self.pin_protected
+        self.is_force_change = info.options.get("force_pin_change", False)    
+        self.ui.update()
+
+    def set_ui(self, ui_ob):
+        self.ui = ui_ob
         self.ui.update()
 
     def show_status(self, s):
         self.ui.status(f"<{self.name}>: {s}")
 
     def is_ready(self):
-        return (not self.is_locked ) and (not self.dev_type_editable) and (self.order is not None)
+        if not self.order and self.ready_for_order(show=False):
+            self.show_status("Waiting for order")
+        return (not self.is_locked ) and (not self.dev_type_editable) and (not self.is_errored) and (not self.is_force_change) and (self.order is not None)
 
-    def ready_for_order(self):
-        return (not self.is_locked ) and (not self.dev_type_editable) and (self.order is None)
+    def ready_for_order(self, show=True):
+        if show:
+            if self.dev_type_editable:
+                self.show_status("Choose device type first")
+            elif self.is_force_change:
+                self.show_status("Device pin needs to be changed")
+            elif self.is_locked:
+                self.show_status("Device is locked with pin")
+            elif self.is_errored:
+                self.show_status("Device in error state")
+
+        return (not self.is_locked ) and (not self.dev_type_editable) and (not self.is_errored) and (not self.is_force_change) and (self.order is None)
 
     def set_type(self, dev_type):
         assert self.dev_type_editable, "Device type cannot be changed"
@@ -115,6 +139,7 @@ class Device:
         self.order = order
         self.user_principal = order["userPrincipal"]
         self.shipping_address = order["shippingAddress"]
+        self.fido_request = order[fidoFields[0]]
         self.ui.update()
 
     def update_order(self):
@@ -137,5 +162,30 @@ class Device:
         client_data_collector = DefaultClientDataCollector(origin = origin)
         user_interaction = DevInteraction(pin = self.pin, touch_callback=self.ui.touch_start())
         client = Fido2Client(device = self.ctap_hid, client_data_collector = client_data_collector, user_interaction=user_interaction , extensions=[])
-        self.ui.touch_end()
         return client
+
+    def start_processing(self):
+        assert self.is_ready(), "Device not ready"
+        if not self.pin_protected:
+            self.show_status("Device not pin protected. Assigning random pin")
+            self.pin = generate_pin()
+            self.set_pin()
+            self.show_status("Pin assigned")
+
+        client = self.get_client()
+        self.show_status("Got FIDO2 Client")
+        fido_req = transform_request(self.fido_request)
+        self.show_status("Got FIDO2 Request")
+        result = client.make_credential(fido_req)
+        self.ui.touch_end()
+        self.show_status("FIDO2 Credential created")
+        self.fido_response = transform_response(result, self.name)
+        self.is_complete = True
+
+    def perform_provision(self):
+        try:
+            self.start_processing()
+        except Exception as e:
+            self.show_status(f"Error: {str(e)}")
+            self.is_errored = True
+        self.ui.update()

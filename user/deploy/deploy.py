@@ -327,18 +327,26 @@ def deploy_app(app_name, app_mgmt_client):
     show("App deployed")
 
 # Step 9: CosmosDB Permissions
-def cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client):
+def cosmos_permissions(db_account, db_principal_id, cosmos_account, cosmos_mgmt_client, credential = None):
     scope = f"{db_account.id}/dbs/{database_name}"
-    role_id = f"{db_account.id}/sqlRoleDefinitions/{COSMOS_DATA_CONTRIBUTOR}"
-    assignment_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{principal_id}{scope}"))
-    db_perms_poller=cosmos_mgmt_client.sql_resources.begin_create_update_sql_role_assignment(
-        assignment_id, RESOURCE_GROUP_NAME, cosmos_account,
-        SqlRoleAssignmentCreateUpdateParameters(
-            role_definition_id=role_id, scope=scope, principal_id=principal_id
+    user_principal_id = None
+    if credential is not None:
+        record = credential.authenticate(scopes=["https://management.azure.com/.default"])
+        user_principal_id = record.home_account_id.split(".")[0]
+    principal_ids = [db_principal_id]
+    if user_principal_id:
+        principal_ids.append(user_principal_id)
+    for principal_id in principal_ids:
+        role_id = f"{db_account.id}/sqlRoleDefinitions/{COSMOS_DATA_CONTRIBUTOR}"
+        assignment_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{principal_id}{scope}"))
+        db_perms_poller=cosmos_mgmt_client.sql_resources.begin_create_update_sql_role_assignment(
+            assignment_id, RESOURCE_GROUP_NAME, cosmos_account,
+            SqlRoleAssignmentCreateUpdateParameters(
+                role_definition_id=role_id, scope=scope, principal_id=principal_id
+            )
         )
-    )
-    db_perms_poller.result()
-    show("Granted database permissions")
+        db_perms_poller.result()
+        show("Granted database permissions")    
 
 def update_app_variables(app_mgmt_client, app_name, vars):
     settings = app_mgmt_client.web_apps.list_application_settings(RESOURCE_GROUP_NAME, app_name)
@@ -482,7 +490,7 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
     show_status("Creating Azure function app")
     app_name, app_url, app_mgmt_client, principal_id = create_app(suffix, credential, subscription_id, location, cosmos_endpoint, storage_string, cross_tenant_deployment, entra_client_id, entra_client_secret, entra_tenant)
     show_status("Granting database permissions to app")
-    cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client)
+    cosmos_permissions(db_account, principal_id, cosmos_account, cosmos_mgmt_client, credential=credential)
     if not cross_tenant_deployment:
         show_status("Granting Entra permissions to app")
         graph_permissions(credential, principal_id)
