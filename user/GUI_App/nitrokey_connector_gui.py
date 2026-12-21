@@ -463,7 +463,7 @@ class App(W.QMainWindow):
         for label,field in [('Nitrokey Connector URL',url),('Authentication token',token)]:
             layout.addWidget(W.QLabel(label)); row=W.QHBoxLayout(); row.addWidget(field,1)
             copy=self.button('Copy',lambda f=field:W.QApplication.clipboard().setText(f.text())); copy.setAutoDefault(False); row.addWidget(copy); layout.addLayout(row)
-        docs_url=f"{self.api.url.rstrip('/')}/docs/"
+        docs_url=f"{self.api.url.rstrip('/')}/doc/"
         docs=W.QLabel()
         docs.setObjectName('subtitle')
         docs.setWordWrap(True)

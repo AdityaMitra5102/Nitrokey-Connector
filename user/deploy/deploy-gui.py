@@ -1297,7 +1297,7 @@ class Wizard(W.QMainWindow):
         self.completion_title.setText(title)
         self.completion_text.setText(description)
         if outcome.operation == "deploy" and outcome.state == "success" and outcome.app_url:
-            docs_url = f"{outcome.app_url.rstrip('/')}/docs/"
+            docs_url = f"{outcome.app_url.rstrip('/')}/doc/"
             self.completion_docs.setText(
                 'The API documentations for your new Nitrokey Connector can be found '
                 f'<a href="{escape(docs_url, quote=True)}">here</a>'
