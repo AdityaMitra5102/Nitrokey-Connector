@@ -5,6 +5,7 @@ from fido2.ctap2.base import Ctap2
 from fido2.ctap2 import ClientPin, Config
 from fido2.client import DefaultClientDataCollector, Fido2Client, UserInteraction
 import secrets
+import time
 
 from provisioner_utils import fidoFields, transform_request, transform_response
 
@@ -173,6 +174,7 @@ class Device:
             self.pin = generate_pin()
             self.set_pin()
             self.show_status("Pin assigned")
+            time.sleep(1)
 
         client = self.get_client()
         self.show_status("Got FIDO2 Client")

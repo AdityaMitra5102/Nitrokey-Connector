@@ -152,7 +152,7 @@ def get_default_domain():
 
 def get_fido_request(upn):
     request_data = graph_call(
-        f"/users/{upn}/authentication/fido2Methods/creationOptions"
+        f"/users/{upn}/authentication/fido2Methods/creationOptions(challengeTimeoutInMinutes=43200)"
     )
     assert "publicKey" in request_data, (
         f"Public key credential creation options not found for {upn}"
