@@ -7,10 +7,29 @@ and device state transitions belong to provisioner.py.
 from __future__ import annotations
 
 import sys
+
 from pathlib import Path
 from typing import Callable
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W, QtSvg
+# Check privileges before loading the CTAP backend.
+if __name__ == "__main__" and sys.platform == "win32":
+    import ctypes
+
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        app = W.QApplication(sys.argv)
+        app.setStyle("Fusion")
+        font = app.font()
+        font.setPointSize(11)
+        app.setFont(font)
+        W.QMessageBox.critical(
+            None,
+            "Administrator rights required",
+            "Administrator rights are required for CTAP on Windows.\n\n"
+            "Please run Nitrokey Connector Provisioner as administrator.",
+        )
+        sys.exit(1)
+
 from provisioner import Provisioner, UI_Callbacks
 
 Qt = C.Qt
