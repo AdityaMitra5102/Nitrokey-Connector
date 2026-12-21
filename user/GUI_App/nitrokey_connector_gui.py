@@ -519,7 +519,7 @@ class App(W.QMainWindow):
     def send_order(self,data):
         def done(v):
             if v.get('status')!='success':self.show_text('Unexpected response','Verify existing orders before retrying.');return
-            self.dirty=False; self.screen('result','Order created'); self.body.addWidget(W.QLabel(f'Order created successfully. {len(data["orders"])} devices ordered.')); self.body.addStretch(); self.nav(next=('Finish',self.close))
+            self.dirty=False; self.screen('result','Order created'); self.body.addWidget(W.QLabel(f'Order created successfully. {len(data["orders"])} devices ordered.')); self.body.addStretch(); self.footer.addWidget(self.button('Home',self.menu)); self.nav(next=('Finish',self.close))
         self.run('Submitting order…',lambda:self.api.call('/makeorder','POST',json=data),done,lambda e:self.show_text('Order submission failed',f'{e}\nVerify existing orders before retrying; outcome may be unknown.'))
     def load_orders(self):self.run('Loading orders…',self.api.orders,self.view_orders)
     def refresh(self):

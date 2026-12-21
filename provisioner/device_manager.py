@@ -163,7 +163,7 @@ class Device:
     def get_client(self):
         origin = f"https://{RP_ID}"
         client_data_collector = DefaultClientDataCollector(origin = origin)
-        user_interaction = DevInteraction(pin = self.pin, touch_callback=self.ui.touch_start())
+        user_interaction = DevInteraction(pin = self.pin, touch_callback=self.ui.touch_start)
         client = Fido2Client(device = self.ctap_hid, client_data_collector = client_data_collector, user_interaction=user_interaction , extensions=[])
         return client
 
@@ -180,8 +180,10 @@ class Device:
         self.show_status("Got FIDO2 Client")
         fido_req = transform_request(self.fido_request)
         self.show_status("Got FIDO2 Request")
-        result = client.make_credential(fido_req)
-        self.ui.touch_end()
+        try:
+            result = client.make_credential(fido_req)
+        finally:
+            self.ui.touch_end()
         self.show_status("FIDO2 Credential created")
         self.fido_response = transform_response(result, self.name)
         if (not self.pin_protected) and self.support_pin_expiry:
