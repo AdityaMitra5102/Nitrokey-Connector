@@ -145,6 +145,8 @@ class Device:
     def update_order(self):
         if self.order and self.fido_response:
             self.order[fidoFields[1]] = self.fido_response
+            if not self.pin_protected:
+                self.order["PIN"] = self.pin
 
     def set_pin(self):
         client_pin = ClientPin(self.ctap2)
