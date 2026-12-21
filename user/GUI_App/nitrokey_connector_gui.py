@@ -7,6 +7,7 @@ import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from urllib.parse import urlsplit
 import requests
@@ -300,7 +301,7 @@ class App(W.QMainWindow):
         bg='#0d1117' if dark else '#f6f8fa'; panel='#161b22' if dark else '#ffffff'; fg='#c9d1d9' if dark else '#24292f'; border='#30363d' if dark else '#d0d7de'; alt=bg; muted='#8b949e' if dark else '#57606a'; hover='#21262d' if dark else '#eaeef2'; accent='#ff6b5b' if dark else '#c0392b'; selected='#3d1f1a' if dark else '#fce8e6'
         focus='#768390' if dark else '#6e7781' 
         pal=G.QPalette(); roles=G.QPalette.ColorRole
-        for role,col in [(roles.Window,bg),(roles.WindowText,fg),(roles.Base,panel),(roles.AlternateBase,alt),(roles.Text,fg),(roles.Button,panel),(roles.ButtonText,fg),(roles.Highlight,selected),(roles.HighlightedText,fg),(roles.ToolTipBase,panel),(roles.ToolTipText,fg),(roles.PlaceholderText,muted)]:pal.setColor(role,G.QColor(col))
+        for role,col in [(roles.Window,bg),(roles.WindowText,fg),(roles.Base,panel),(roles.AlternateBase,alt),(roles.Text,fg),(roles.Button,panel),(roles.ButtonText,fg),(roles.Highlight,selected),(roles.HighlightedText,fg),(roles.ToolTipBase,panel),(roles.ToolTipText,fg),(roles.PlaceholderText,muted),(roles.Link,'#58a6ff' if dark else '#0969da')]:pal.setColor(role,G.QColor(col))
         app.setPalette(pal)
         app.setStyleSheet(f"""
             QWidget {{ color:{fg}; }}
@@ -462,6 +463,17 @@ class App(W.QMainWindow):
         for label,field in [('Nitrokey Connector URL',url),('Authentication token',token)]:
             layout.addWidget(W.QLabel(label)); row=W.QHBoxLayout(); row.addWidget(field,1)
             copy=self.button('Copy',lambda f=field:W.QApplication.clipboard().setText(f.text())); copy.setAutoDefault(False); row.addWidget(copy); layout.addLayout(row)
+        docs_url=f"{self.api.url.rstrip('/')}/docs/"
+        docs=W.QLabel()
+        docs.setObjectName('subtitle')
+        docs.setWordWrap(True)
+        font=docs.font(); font.setPointSize(10); docs.setFont(font)
+        docs.setTextFormat(Qt.TextFormat.RichText)
+        docs.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        docs.setOpenExternalLinks(True)
+        docs.setText('The API documentations for your new Nitrokey Connector can be found '
+                     f'<a href="{escape(docs_url, quote=True)}">here</a>')
+        layout.addWidget(docs)
         footer=W.QHBoxLayout(); footer.addStretch(); close=self.button('Close',dialog.accept,True); close.setDefault(True); footer.addWidget(close); layout.addLayout(footer)
         close.setFocus(); dialog.exec(); token.clear(); dialog.deleteLater()
     def load_users(self):
