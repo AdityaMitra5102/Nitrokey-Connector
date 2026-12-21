@@ -10,6 +10,7 @@ import threading
 import multiprocessing as mp
 import pickle
 from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,7 @@ class Outcome:
     operation: str
     state: str
     detail: str = ""
+    app_url: str = ""
 
 
 class NavigationCancelled(Exception):
@@ -187,11 +189,11 @@ class Workflow:
                 entra_credential, entra_tenant = entra
                 self.deployment_started = True
                 self.ui.progress("deploy")
-                self.engine.deploy_connector(
+                app_url = self.engine.deploy_connector(
                     subscription_client, suffix, credential, entra_credential,
                     subscription_id, azure_tenant, entra_tenant
                 )
-                return Outcome("deploy", "success")
+                return Outcome("deploy", "success", app_url=app_url or "")
             except NavigationCancelled:
                 raise
             except Exception as exc:
@@ -940,6 +942,19 @@ class Wizard(W.QMainWindow):
         self.completion_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.completion_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         l.addWidget(self.completion_text)
+        self.completion_docs = label("", "subtitle", True)
+        self.completion_docs.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        font = self.completion_docs.font()
+        font.setPointSize(10)
+        self.completion_docs.setFont(font)
+        self.completion_docs.setTextFormat(Qt.TextFormat.RichText)
+        self.completion_docs.setTextInteractionFlags(
+            Qt.TextInteractionFlag.LinksAccessibleByMouse |
+            Qt.TextInteractionFlag.LinksAccessibleByKeyboard
+        )
+        self.completion_docs.setOpenExternalLinks(True)
+        self.completion_docs.hide()
+        l.addWidget(self.completion_docs)
         l.addStretch(1)
         self.completion_hint = label("Click Finish to close the wizard.", "muted")
         self.completion_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -972,7 +987,8 @@ class Wizard(W.QMainWindow):
             (roles.Window, bg), (roles.WindowText, text), (roles.Base, surface),
             (roles.AlternateBase, bg), (roles.Text, text), (roles.Button, surface),
             (roles.ButtonText, text), (roles.Highlight, selected), (roles.HighlightedText, text),
-            (roles.PlaceholderText, muted), (roles.ToolTipBase, surface), (roles.ToolTipText, text)
+            (roles.PlaceholderText, muted), (roles.ToolTipBase, surface), (roles.ToolTipText, text),
+            (roles.Link, "#58a6ff" if d else "#0969da"),
         ):
             p.setColor(role, G.QColor(col))
         for role in (roles.WindowText, roles.Text, roles.ButtonText):
@@ -1280,6 +1296,16 @@ class Wizard(W.QMainWindow):
         description = "See activity logs for details."
         self.completion_title.setText(title)
         self.completion_text.setText(description)
+        if outcome.operation == "deploy" and outcome.state == "success" and outcome.app_url:
+            docs_url = f"{outcome.app_url.rstrip('/')}/docs/"
+            self.completion_docs.setText(
+                'The API documentations for your new Nitrokey Connector can be found '
+                f'<a href="{escape(docs_url, quote=True)}">here</a>'
+            )
+            self.completion_docs.show()
+        else:
+            self.completion_docs.clear()
+            self.completion_docs.hide()
         self.completion_log.setPlainText("\n".join(self.log_lines))
         self.update_log_visibility()
         self.display_page("completion")

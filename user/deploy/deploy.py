@@ -503,6 +503,7 @@ def deploy_connector(subscription_client, suffix, _credential, _entra_credential
     show_status("Waiting for Nitrokey Connector to connect to users directory")
     test_function_users(app_mgmt_client, app_url, app_name)
     show_status("Deployment successful")
+    return app_url
 
 # Rollback
 def rollback_entra(entra_credential):
