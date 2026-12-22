@@ -148,6 +148,7 @@ class Device:
             self.order[fidoFields[1]] = self.fido_response
             if not self.pin_protected:
                 self.order["PIN"] = self.pin
+            self.order["UUID"] = self.uuid
 
     def set_pin(self):
         client_pin = ClientPin(self.ctap2)
