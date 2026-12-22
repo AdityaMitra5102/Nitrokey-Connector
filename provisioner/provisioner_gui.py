@@ -1,9 +1,4 @@
-"""Nitrokey Connector Provisioner — PySide6 frontend.
-
-Place alongside provisioner.py and the supplied red logo.svg.
-Only the backend's public interface is used; provisioning business logic
-and device state transitions belong to provisioner.py.
-"""
+"""Nitrokey Connector Provisioner"""
 from __future__ import annotations
 
 import sys

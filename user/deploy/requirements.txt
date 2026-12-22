@@ -1,8 +1,8 @@
-pick
 azure-identity
 azure-mgmt-resource
 azure-mgmt-subscription
 azure-mgmt-cosmosdb
 azure-mgmt-web
+azure-mgmt-storage
 requests
 PySide6>=6.7,<7

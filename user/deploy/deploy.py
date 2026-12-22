@@ -182,7 +182,7 @@ def create_storage_account(credential, subscription_id, suffix, location):
     storage_connection_string=(
         "DefaultEndpointsProtocol=https;"
         f"AccountName={storage_account_name};"
-        f"AccountKey={keys["keys"][0].value};"
+        f"AccountKey={keys['keys'][0].value};"
         "EndpointSuffix=core.windows.net"
     )
     show("Storage connection string generated")

@@ -1,8 +1,4 @@
-"""Nitrokey Connector Deployment Wizard.
-
-Place this file beside the existing deploy.py and optional logo.svg.
-The deployment engine is imported only at startup and is never modified.
-"""
+"""Nitrokey Connector Deployment Wizard."""
 from __future__ import annotations
 
 import sys
@@ -126,7 +122,6 @@ class NavigationCancelled(Exception):
 
 
 class Workflow:
-    """Synchronous orchestration derived from the supplied CLI, not deploy.py."""
 
     def __init__(self, engine, ui):
         self.engine = engine
@@ -166,9 +161,7 @@ class Workflow:
         )
         if operation == "update":
             return Outcome(operation, "finished" if result is None else "success" if result is True else "not_confirmed" if result is False else "finished")
-        # The CLI has no explicit success/cancellation result for rollback.
-        # A normal None return alone cannot distinguish success from a declined
-        # or partially unsuccessful rollback. Never parse the log to guess.
+        
         if result is True:
             return Outcome("rollback", "success")
         if result is False:
@@ -553,7 +546,7 @@ class BusyBar(W.QWidget):
         painter.drawRoundedRect(track, radius, radius)
         width = track.width()*0.26
         fraction = self.phase if self.phase <= 1 else 2-self.phase
-        # Smooth reversal without inventing a completion percentage.
+        
         fraction = fraction*fraction*(3-2*fraction)
         painter.setBrush(self.fill)
         painter.drawRoundedRect(C.QRectF((track.width()-width)*fraction, 0, width, track.height()), radius, radius)
@@ -1371,7 +1364,7 @@ def main():
     try:
         import deploy
     except ImportError as exc:
-        W.QMessageBox.critical(None, TITLE, f"Cannot load deploy.py or one of its dependencies:\n{exc}")
+        W.QMessageBox.critical(None, TITLE, f"Cannot load dependencies:\n{exc}")
         return 1
     window = Wizard(deploy)
     window.show()
