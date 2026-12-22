@@ -1,0 +1,21 @@
+[project]
+name = "NitrokeyConnectorProvisioner"
+version = "0.0.1"
+requires-python = ">=3.11"
+dependencies = [
+    "fido2>=2.3.0",
+    "nitrokey>=0.5.2",
+    "pyside6>=6.12.1",
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+provisioner = "NitrokeyConnectorProvisioner.provisioner:main"
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/NitrokeyConnectorProvisioner"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,25 @@
+[project]
+name = "NitrokeyConnectorDeployment"
+version = "0.0.1"
+requires-python = ">=3.11"
+dependencies = [
+    "azure-identity>=1.27.1",
+    "azure-mgmt-cosmosdb>=10.1.0",
+    "azure-mgmt-resource>=26.0.0",
+    "azure-mgmt-storage>=25.3.0",
+    "azure-mgmt-subscription>=3.1.1",
+    "azure-mgmt-web>=11.1.0",
+    "pyside6>=6.7,<7",
+    "requests>=2.34.2",
+]
+
+[project.scripts]
+deploy = "NitrokeyConnectorDeployment.deploy:main"
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/NitrokeyConnectorDeployment"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
