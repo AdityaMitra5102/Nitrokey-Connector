@@ -149,6 +149,7 @@ class Device:
             if not self.pin_protected:
                 self.order["PIN"] = self.pin
             self.order["UUID"] = self.uuid
+            self.order["DispName"] = self.name
 
     def set_pin(self):
         client_pin = ClientPin(self.ctap2)
